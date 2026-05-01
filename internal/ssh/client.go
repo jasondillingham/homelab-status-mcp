@@ -1,0 +1,196 @@
+// Package ssh wraps golang.org/x/crypto/ssh with strong allowlist + injection
+// guards. It is the only place in this codebase that opens an SSH connection.
+package ssh
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jasondillingham/homelab-status-mcp/internal/config"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+// Result is the structured outcome of running a command on a remote host.
+type Result struct {
+	Host     string        `json:"host"`
+	Command  string        `json:"command"`
+	Stdout   string        `json:"stdout"`
+	Stderr   string        `json:"stderr"`
+	ExitCode int           `json:"exit_code"`
+	Duration time.Duration `json:"duration"`
+}
+
+// Client opens (and caches) SSH sessions to configured hosts.
+type Client struct {
+	hosts map[string]*config.Host
+	mu    sync.Mutex
+	conns map[string]*gossh.Client
+}
+
+func New(hosts map[string]*config.Host) *Client {
+	return &Client{
+		hosts: hosts,
+		conns: make(map[string]*gossh.Client),
+	}
+}
+
+// Run executes command on the named host, enforcing the allowlist and
+// rejecting shell injection metacharacters. Output is captured and returned.
+func (c *Client) Run(ctx context.Context, hostName, command string) (*Result, error) {
+	host, ok := c.hosts[hostName]
+	if !ok {
+		return nil, fmt.Errorf("unknown host %q (configured: %v)", hostName, hostNames(c.hosts))
+	}
+	if err := checkInjection(command); err != nil {
+		return nil, err
+	}
+	if err := checkAllowlist(host, command); err != nil {
+		return nil, err
+	}
+
+	client, err := c.dial(host)
+	if err != nil {
+		return nil, fmt.Errorf("ssh dial %s: %w", hostName, err)
+	}
+
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("ssh session %s: %w", hostName, err)
+	}
+	defer session.Close()
+
+	var outBuf, errBuf bytes.Buffer
+	session.Stdout = &outBuf
+	session.Stderr = &errBuf
+
+	start := time.Now()
+	err = session.Run(command)
+	elapsed := time.Since(start)
+
+	r := &Result{
+		Host:     hostName,
+		Command:  command,
+		Stdout:   outBuf.String(),
+		Stderr:   errBuf.String(),
+		Duration: elapsed,
+	}
+
+	if err != nil {
+		// Non-zero exit is reported in ExitCode, not as an error.
+		if ee, ok := err.(*gossh.ExitError); ok {
+			r.ExitCode = ee.ExitStatus()
+			return r, nil
+		}
+		return r, err
+	}
+	return r, nil
+}
+
+func (c *Client) dial(host *config.Host) (*gossh.Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	addr := fmt.Sprintf("%s:%d", host.Address, host.Port)
+
+	// Re-use a cached connection if it's still alive (cheap probe).
+	if existing, ok := c.conns[addr]; ok {
+		if _, _, err := existing.SendRequest("keepalive@homelab-mcp", true, nil); err == nil {
+			return existing, nil
+		}
+		existing.Close()
+		delete(c.conns, addr)
+	}
+
+	keyData, err := os.ReadFile(host.SSHKey)
+	if err != nil {
+		return nil, fmt.Errorf("reading ssh key %s: %w", host.SSHKey, err)
+	}
+	signer, err := gossh.ParsePrivateKey(keyData)
+	if err != nil {
+		return nil, fmt.Errorf("parsing ssh key %s: %w", host.SSHKey, err)
+	}
+
+	cfg := &gossh.ClientConfig{
+		User:            host.User,
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         10 * time.Second,
+	}
+
+	client, err := gossh.Dial("tcp", addr, cfg)
+	if err != nil {
+		return nil, err
+	}
+	c.conns[addr] = client
+	return client, nil
+}
+
+func (c *Client) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var firstErr error
+	for _, conn := range c.conns {
+		if err := conn.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// checkInjection rejects shell metacharacters that could be used to chain or
+// redirect commands. Tools should never assemble commands using string
+// concatenation of untrusted args, but this is defense-in-depth.
+func checkInjection(command string) error {
+	dangerous := []string{";", "|", "`", "$(", "${", "&&", "||", ">", "<", "&"}
+	for _, d := range dangerous {
+		if strings.Contains(command, d) {
+			return fmt.Errorf("command rejected: contains shell metacharacter %q", d)
+		}
+	}
+	return nil
+}
+
+// checkAllowlist requires the command to begin with an allowlisted prefix
+// (followed by end-of-string or a space). Empty allowlist denies everything.
+func checkAllowlist(host *config.Host, command string) error {
+	if len(host.AllowedCommands) == 0 {
+		return fmt.Errorf("host %q has no allowed_commands configured — refusing to run anything", host.Address)
+	}
+	for _, allowed := range host.AllowedCommands {
+		if command == allowed || strings.HasPrefix(command, allowed+" ") {
+			return nil
+		}
+	}
+	return fmt.Errorf("command %q not in allowlist for %s (allowed prefixes: %v)",
+		command, host.Address, host.AllowedCommands)
+}
+
+func hostNames(m map[string]*config.Host) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// CombinedOutput is a convenience that returns stdout (preferred) or stderr if
+// stdout is empty. Useful when a command writes its result to either stream.
+func (r *Result) CombinedOutput() string {
+	if strings.TrimSpace(r.Stdout) != "" {
+		return r.Stdout
+	}
+	return r.Stderr
+}
+
+// ReadAll fully consumes a Reader to a string (small helper).
+func ReadAll(rd io.Reader) string {
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, rd)
+	return buf.String()
+}

@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "homelab": {
+      "command": "/absolute/path/to/homelab-status-mcp/bin/homelab-status-mcp"
+    }
+  }
+}

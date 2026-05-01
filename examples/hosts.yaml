@@ -1,0 +1,36 @@
+# Example config for homelab-status-mcp.
+# Drop this at ~/.config/homelab-status-mcp/hosts.yaml.
+#
+# Each host needs:
+#   address     — IP or hostname
+#   user        — SSH user
+#   ssh_key     — path to private key (private side, NOT .pub)
+#   allowed_commands — strict prefix allowlist. The server refuses to run
+#                      any command that doesn't match one of these prefixes.
+#
+# The default `allowed_commands` list below covers the standard observability
+# tools the server's built-in tools want to run. Trim to taste.
+
+audit_log_path: ~/.local/share/homelab-status-mcp/audit.log
+
+hosts:
+  example-host:
+    address: 192.168.1.50
+    port: 22
+    user: youruser
+    ssh_key: ~/.ssh/id_ed25519
+    allowed_commands:
+      - uptime
+      - uptime -p
+      - free -b
+      - df -PB1
+      - ss -tlnp
+      - top -bn1
+      - ps -eo
+      - smartctl -H
+      - docker ps
+      - docker logs
+      - systemctl status
+      - journalctl -u
+      - wg show
+      - ip a

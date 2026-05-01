@@ -1,0 +1,89 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Host struct {
+	Address         string   `yaml:"address"`
+	Port            int      `yaml:"port,omitempty"`
+	User            string   `yaml:"user"`
+	SSHKey          string   `yaml:"ssh_key"`
+	AllowedCommands []string `yaml:"allowed_commands"`
+}
+
+type Config struct {
+	Hosts        map[string]*Host `yaml:"hosts"`
+	AuditLogPath string           `yaml:"audit_log_path,omitempty"`
+}
+
+func defaults() *Config {
+	return &Config{
+		AuditLogPath: "~/.local/share/homelab-status-mcp/audit.log",
+	}
+}
+
+func Load(path string) (*Config, error) {
+	cfg := defaults()
+
+	if path == "" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			path = filepath.Join(home, ".config", "homelab-status-mcp", "hosts.yaml")
+		}
+	}
+
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if err := yaml.Unmarshal(data, cfg); err != nil {
+				return nil, fmt.Errorf("parsing config %s: %w", path, err)
+			}
+		}
+	}
+
+	if env := os.Getenv("HOMELAB_MCP_AUDIT_LOG"); env != "" {
+		cfg.AuditLogPath = env
+	}
+	if cfg.AuditLogPath != "" && cfg.AuditLogPath[0] == '~' {
+		home, _ := os.UserHomeDir()
+		cfg.AuditLogPath = filepath.Join(home, cfg.AuditLogPath[1:])
+	}
+
+	for name, h := range cfg.Hosts {
+		if h.Port == 0 {
+			h.Port = 22
+		}
+		if h.SSHKey != "" && h.SSHKey[0] == '~' {
+			home, _ := os.UserHomeDir()
+			h.SSHKey = filepath.Join(home, h.SSHKey[1:])
+		}
+		if h.User == "" {
+			return nil, fmt.Errorf("host %q missing 'user'", name)
+		}
+		if h.Address == "" {
+			return nil, fmt.Errorf("host %q missing 'address'", name)
+		}
+		if h.SSHKey == "" {
+			return nil, fmt.Errorf("host %q missing 'ssh_key'", name)
+		}
+	}
+
+	if len(cfg.Hosts) == 0 {
+		return nil, fmt.Errorf("no hosts defined in config (looked at %q)", path)
+	}
+
+	return cfg, nil
+}
+
+func (c *Config) HostNames() []string {
+	out := make([]string, 0, len(c.Hosts))
+	for k := range c.Hosts {
+		out = append(out, k)
+	}
+	return out
+}

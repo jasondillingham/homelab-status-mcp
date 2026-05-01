@@ -1,0 +1,131 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jasondillingham/homelab-status-mcp/internal/parsers"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func (s *Server) registerPorts() {
+	type Input struct {
+		Host string `json:"host" jsonschema:"Host alias from config (required)"`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name:        "ports",
+			Description: "List TCP listening sockets on a host (ss -tlnp). Returns address, port, and the process name where available.",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			out, err := s.runOnHost(ctx, in.Host, "ports", "ss -tlnp")
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			listeners := parsers.Listeners(out)
+			return textResult(jsonResult(map[string]any{
+				"host":      in.Host,
+				"count":     len(listeners),
+				"listeners": listeners,
+			})), nil, nil
+		},
+	)
+}
+
+func (s *Server) registerProcesses() {
+	type Input struct {
+		Host string `json:"host" jsonschema:"Host alias from config (required)"`
+		By   string `json:"by,omitempty" jsonschema:"Sort key — 'cpu' or 'memory' (default cpu)"`
+		Top  int    `json:"top,omitempty" jsonschema:"How many rows to return (default 10, max 50)"`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name:        "processes",
+			Description: "Top N processes on a host, sorted by CPU or memory.",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			by := strings.ToLower(in.By)
+			if by == "" {
+				by = "cpu"
+			}
+			if by != "cpu" && by != "memory" {
+				return errResult("by must be 'cpu' or 'memory'"), nil, nil
+			}
+			top := in.Top
+			if top == 0 {
+				top = 10
+			}
+			if top < 1 || top > 50 {
+				return errResult("top must be between 1 and 50"), nil, nil
+			}
+			sortKey := "-pcpu"
+			if by == "memory" {
+				sortKey = "-pmem"
+			}
+			cmd := fmt.Sprintf("ps -eo pid,user,pcpu,pmem,rss,comm --sort=%s", sortKey)
+			out, err := s.runOnHost(ctx, in.Host, "processes", cmd)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			rows := parsers.Processes(out)
+			if len(rows) > top {
+				rows = rows[:top]
+			}
+			return textResult(jsonResult(map[string]any{
+				"host":      in.Host,
+				"sorted_by": by,
+				"top":       top,
+				"processes": rows,
+			})), nil, nil
+		},
+	)
+}
+
+func (s *Server) registerDiskHealth() {
+	type Input struct {
+		Host   string `json:"host" jsonschema:"Host alias from config (required)"`
+		Device string `json:"device,omitempty" jsonschema:"Specific block device — e.g. /dev/sda or /dev/nvme0n1. Omit for all."`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name:        "disk_health",
+			Description: "Run `smartctl -H` on one or all block devices to read SMART health status.",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			device := strings.TrimSpace(in.Device)
+			if device != "" {
+				// Validate device path: must start with /dev/ and contain only safe chars.
+				if !strings.HasPrefix(device, "/dev/") {
+					return errResult("device must start with /dev/"), nil, nil
+				}
+				for _, ch := range device {
+					if !(ch == '/' || ch == '_' || ch == '-' ||
+						(ch >= 'a' && ch <= 'z') ||
+						(ch >= 'A' && ch <= 'Z') ||
+						(ch >= '0' && ch <= '9')) {
+						return errResult(fmt.Sprintf("device contains invalid character %q", ch)), nil, nil
+					}
+				}
+			} else {
+				// Default — try sda
+				device = "/dev/sda"
+			}
+			cmd := fmt.Sprintf("smartctl -H %s", device)
+			out, err := s.runOnHost(ctx, in.Host, "disk_health", cmd)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			return textResult(out), nil, nil
+		},
+	)
+}
