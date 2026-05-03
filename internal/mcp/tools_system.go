@@ -112,20 +112,8 @@ func (s *Server) registerDiskHealth() {
 				return res, nil, nil
 			}
 			device := strings.TrimSpace(in.Device)
-			if device == "" {
-				return errResult("device is required — pass e.g. /dev/nvme0n1 or /dev/sda. Run `lsblk -d` on the host to list available devices."), nil, nil
-			}
-			// Validate device path: must start with /dev/ and contain only safe chars.
-			if !strings.HasPrefix(device, "/dev/") {
-				return errResult("device must start with /dev/"), nil, nil
-			}
-			for _, ch := range device {
-				if !(ch == '/' || ch == '_' || ch == '-' ||
-					(ch >= 'a' && ch <= 'z') ||
-					(ch >= 'A' && ch <= 'Z') ||
-					(ch >= '0' && ch <= '9')) {
-					return errResult(fmt.Sprintf("device contains invalid character %q", ch)), nil, nil
-				}
+			if err := validateDevicePath(device); err != nil {
+				return errResult(err.Error()), nil, nil
 			}
 			cmd := fmt.Sprintf("smartctl -H %s", device)
 			out, err := s.runOnHost(ctx, in.Host, "disk_health", cmd)

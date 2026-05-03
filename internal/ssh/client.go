@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"sync"
@@ -208,11 +207,4 @@ func (r *Result) CombinedOutput() string {
 		return r.Stdout
 	}
 	return r.Stderr
-}
-
-// ReadAll fully consumes a Reader to a string (small helper).
-func ReadAll(rd io.Reader) string {
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, rd)
-	return buf.String()
 }

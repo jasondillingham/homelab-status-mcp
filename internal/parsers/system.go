@@ -67,11 +67,9 @@ func DiskUsage(dfOut string) []DiskMount {
 		if len(f) < 6 {
 			continue
 		}
-		// Skip pseudo filesystems
-		if strings.HasPrefix(f[0], "tmpfs") ||
-			strings.HasPrefix(f[0], "devtmpfs") ||
-			strings.HasPrefix(f[0], "udev") ||
-			strings.HasPrefix(f[0], "overlay") {
+		// Skip pseudo filesystems — covers the common cgroup, sysfs, proc,
+		// and container-runtime entries that aren't real disks.
+		if isPseudoFS(f[0]) {
 			continue
 		}
 		total, _ := strconv.ParseInt(f[1], 10, 64)
@@ -89,6 +87,26 @@ func DiskUsage(dfOut string) []DiskMount {
 		})
 	}
 	return out
+}
+
+// isPseudoFS reports whether the named filesystem is a kernel/runtime pseudo
+// filesystem rather than a real block device. Used by DiskUsage to keep the
+// listing focused on disks the operator actually cares about.
+func isPseudoFS(name string) bool {
+	pseudoPrefixes := []string{
+		"tmpfs", "devtmpfs", "udev", "overlay",
+		"proc", "sysfs", "cgroup", "cgroup2",
+		"efivarfs", "securityfs", "pstore", "bpf",
+		"ramfs", "rpc_pipefs", "binfmt_misc",
+		"fuse.gvfsd-fuse", "fuse.portal", "tracefs",
+		"debugfs", "configfs", "hugetlbfs", "mqueue",
+	}
+	for _, p := range pseudoPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // PortListener represents one row of `ss -tlnp` output.
