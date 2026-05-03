@@ -3,6 +3,7 @@ package audit
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -50,12 +51,17 @@ func (l *Logger) Write(e Entry) {
 	}
 	data, err := json.Marshal(e)
 	if err != nil {
+		log.Printf("audit: marshal entry failed: %v", err)
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.f.Write(data)
-	l.f.Write([]byte("\n"))
+	// Write in one call so the line + newline can't be torn across writers.
+	// Surface I/O errors to stderr — silent audit failures undermine the
+	// entire security model this server leans on.
+	if _, err := l.f.Write(append(data, '\n')); err != nil {
+		log.Printf("audit: write to %q failed: %v", l.path, err)
+	}
 }
 
 func (l *Logger) Close() error {

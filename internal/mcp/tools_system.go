@@ -91,34 +91,32 @@ func (s *Server) registerProcesses() {
 func (s *Server) registerDiskHealth() {
 	type Input struct {
 		Host   string `json:"host" jsonschema:"Host alias from config (required)"`
-		Device string `json:"device,omitempty" jsonschema:"Specific block device — e.g. /dev/sda or /dev/nvme0n1. Omit for all."`
+		Device string `json:"device" jsonschema:"Block device path — e.g. /dev/sda, /dev/nvme0n1. Required. Run lsblk -d on the host to list available devices."`
 	}
 	mcp.AddTool(s.mcpServer,
 		&mcp.Tool{
 			Name:        "disk_health",
-			Description: "Run `smartctl -H` on one or all block devices to read SMART health status.",
+			Description: "Run `smartctl -H` on a block device to read SMART health status. Requires `smartmontools` on the host.",
 		},
 		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
 			}
 			device := strings.TrimSpace(in.Device)
-			if device != "" {
-				// Validate device path: must start with /dev/ and contain only safe chars.
-				if !strings.HasPrefix(device, "/dev/") {
-					return errResult("device must start with /dev/"), nil, nil
+			if device == "" {
+				return errResult("device is required — pass e.g. /dev/nvme0n1 or /dev/sda. Run `lsblk -d` on the host to list available devices."), nil, nil
+			}
+			// Validate device path: must start with /dev/ and contain only safe chars.
+			if !strings.HasPrefix(device, "/dev/") {
+				return errResult("device must start with /dev/"), nil, nil
+			}
+			for _, ch := range device {
+				if !(ch == '/' || ch == '_' || ch == '-' ||
+					(ch >= 'a' && ch <= 'z') ||
+					(ch >= 'A' && ch <= 'Z') ||
+					(ch >= '0' && ch <= '9')) {
+					return errResult(fmt.Sprintf("device contains invalid character %q", ch)), nil, nil
 				}
-				for _, ch := range device {
-					if !(ch == '/' || ch == '_' || ch == '-' ||
-						(ch >= 'a' && ch <= 'z') ||
-						(ch >= 'A' && ch <= 'Z') ||
-						(ch >= '0' && ch <= '9')) {
-						return errResult(fmt.Sprintf("device contains invalid character %q", ch)), nil, nil
-					}
-				}
-			} else {
-				// Default — try sda
-				device = "/dev/sda"
 			}
 			cmd := fmt.Sprintf("smartctl -H %s", device)
 			out, err := s.runOnHost(ctx, in.Host, "disk_health", cmd)

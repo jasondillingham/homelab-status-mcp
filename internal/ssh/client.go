@@ -70,7 +70,24 @@ func (c *Client) Run(ctx context.Context, hostName, command string) (*Result, er
 	session.Stderr = &errBuf
 
 	start := time.Now()
-	err = session.Run(command)
+
+	// Run the SSH command in a goroutine so we can honor context cancellation.
+	// Without this, an MCP client disconnect or a parent timeout wouldn't
+	// reach the in-flight command — it would keep running on the remote host.
+	runDone := make(chan error, 1)
+	go func() { runDone <- session.Run(command) }()
+
+	select {
+	case err = <-runDone:
+		// command completed (success or error)
+	case <-ctx.Done():
+		// caller cancelled — try to interrupt the remote command, then
+		// force-close the session so we don't block forever.
+		_ = session.Signal(gossh.SIGINT)
+		_ = session.Close()
+		err = ctx.Err()
+	}
+
 	elapsed := time.Since(start)
 
 	r := &Result{
@@ -103,7 +120,12 @@ func (c *Client) dial(host *config.Host) (*gossh.Client, error) {
 		if _, _, err := existing.SendRequest("keepalive@homelab-mcp", true, nil); err == nil {
 			return existing, nil
 		}
-		existing.Close()
+		// Connection appears dead. Drop it from the cache so future calls
+		// re-dial — but DON'T Close() it: another goroutine may still hold a
+		// handle to this client and be in the middle of a session. Calling
+		// Close() here would yank the underlying TCP connection out from
+		// under that goroutine and trigger spurious "session" errors. The
+		// GC will close the connection once the last reference is dropped.
 		delete(c.conns, addr)
 	}
 
