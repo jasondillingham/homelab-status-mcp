@@ -76,7 +76,7 @@ func TestGetStatusHappyPath(t *testing.T) {
 					{
 						"name": "Internal",
 						"monitorList": []map[string]any{
-							{"id": 1, "name": "Plex", "type": "http"},
+							{"id": 1, "name": "API", "type": "http"},
 							{"id": 2, "name": "NAS", "type": "ping"},
 						},
 					},
@@ -110,11 +110,11 @@ func TestGetStatusHappyPath(t *testing.T) {
 	if len(page.Monitors) != 2 {
 		t.Fatalf("got %d monitors, want 2", len(page.Monitors))
 	}
-	if page.Monitors[0].Name != "Plex" {
+	if page.Monitors[0].Name != "API" {
 		t.Errorf("monitor[0].Name = %q", page.Monitors[0].Name)
 	}
 	if page.OverallUp != 1 {
-		t.Errorf("OverallUp = %d, want 1 (Plex was status=1)", page.OverallUp)
+		t.Errorf("OverallUp = %d, want 1 (API was status=1)", page.OverallUp)
 	}
 	if page.OverallDown != 1 {
 		t.Errorf("OverallDown = %d, want 1 (NAS was status=0)", page.OverallDown)

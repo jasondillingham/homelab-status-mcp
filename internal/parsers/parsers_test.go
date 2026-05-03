@@ -203,8 +203,8 @@ func TestMountPoints(t *testing.T) {
 		t.Errorf("nas fstype = %q", nas.FSType)
 	}
 
-	media := byTarget["/mnt/media"]
-	if !media.IsRemote {
+	share := byTarget["/mnt/share"]
+	if !share.IsRemote {
 		t.Error("cifs mount should be flagged remote")
 	}
 
