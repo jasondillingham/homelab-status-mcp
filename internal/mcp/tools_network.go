@@ -8,6 +8,39 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func (s *Server) registerNetworkRoutes() {
+	type Input struct {
+		Host string `json:"host" jsonschema:"Host alias from config (required)"`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name: "network_routes",
+			Description: "List the routing table on a host. Parses `ip route` output into structured " +
+				"per-route JSON: destination CIDR, gateway (via), device, source IP, scope, metric. " +
+				"Useful for answering 'how does host X reach the internet?' or 'is this traffic going " +
+				"out the wireguard tunnel or the LAN interface?'",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "network_routes", "ip route"); res != nil {
+				return res, nil, nil
+			}
+			out, err := s.runOnHost(ctx, in.Host, "network_routes", "ip route")
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			routes := parsers.IPRoutes(out)
+			return textResult(jsonResult(map[string]any{
+				"host":        in.Host,
+				"route_count": len(routes),
+				"routes":      routes,
+			})), nil, nil
+		},
+	)
+}
+
 func (s *Server) registerIPAddresses() {
 	type Input struct {
 		Host string `json:"host" jsonschema:"Host alias from config (required)"`

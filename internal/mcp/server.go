@@ -61,6 +61,7 @@ func conditionalToolCatalog() []conditionalTool {
 		{"wg_peers", "wg show"},
 		{"ip_addresses", "ip a"},
 		{"tailscale_peers", "tailscale status"},
+		{"network_routes", "ip route"},
 	}
 }
 
@@ -92,6 +93,7 @@ func (s *Server) registerTools() {
 		"wg_peers":         s.registerWGPeers,
 		"ip_addresses":     s.registerIPAddresses,
 		"tailscale_peers":  s.registerTailscalePeers,
+		"network_routes":   s.registerNetworkRoutes,
 	}
 	for _, t := range conditionalToolCatalog() {
 		if s.anyHostAllowsPrefix(t.Prefix) {

@@ -44,6 +44,7 @@ hosts:
       - journalctl -u
       - wg show
       - ip a
+      - ip route
       # Add `tailscale status` to the allowlist if you want the
       # tailscale_peers tool. Requires the tailscale binary on the host.
       # - tailscale status

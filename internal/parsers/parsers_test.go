@@ -95,6 +95,51 @@ func TestDockerPS(t *testing.T) {
 	}
 }
 
+func TestIPRoutes(t *testing.T) {
+	routes := IPRoutes(fixture(t, "ip_route_typical.txt"))
+	if len(routes) != 5 {
+		t.Fatalf("got %d routes, want 5", len(routes))
+	}
+
+	// Default route: via gateway, dev, src, metric all populated.
+	def := routes[0]
+	if def.Destination != "default" {
+		t.Errorf("default destination = %q", def.Destination)
+	}
+	if def.Via != "192.168.1.1" {
+		t.Errorf("default via = %q, want 192.168.1.1", def.Via)
+	}
+	if def.Device != "enp0s31f6" {
+		t.Errorf("default dev = %q", def.Device)
+	}
+	if def.Source != "192.168.1.50" {
+		t.Errorf("default src = %q", def.Source)
+	}
+	if def.Metric != "100" {
+		t.Errorf("default metric = %q", def.Metric)
+	}
+
+	// Tailscale route: dev set, no via (link-scope), no src on this line.
+	ts := routes[1]
+	if ts.Destination != "10.0.0.0/8" {
+		t.Errorf("ts destination = %q", ts.Destination)
+	}
+	if ts.Device != "tailscale0" {
+		t.Errorf("ts dev = %q", ts.Device)
+	}
+	if ts.Via != "" {
+		t.Errorf("ts via should be empty (link route), got %q", ts.Via)
+	}
+	if ts.Scope != "link" {
+		t.Errorf("ts scope = %q", ts.Scope)
+	}
+
+	// Empty input
+	if got := IPRoutes(""); len(got) != 0 {
+		t.Errorf("empty input: got %v", got)
+	}
+}
+
 func TestTailscaleStatusJSON(t *testing.T) {
 	status, err := TailscaleStatusJSON(fixture(t, "tailscale_status_typical.json"))
 	if err != nil {
