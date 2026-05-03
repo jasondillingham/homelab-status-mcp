@@ -217,12 +217,19 @@ func (c *Client) LoadVolumes(ctx context.Context) ([]Volume, error) {
 
 	out := make([]Volume, 0, len(parsed.Data.Volumes))
 	for _, v := range parsed.Data.Volumes {
+		// DSM serializes volume sizes as decimal strings of bytes (a quirk
+		// to dodge JS precision issues). Surface a parse error rather than
+		// silently reporting 0 GB if the string is unexpected.
 		var totalBytes, usedBytes int64
 		if v.Size.Total != "" {
-			fmt.Sscanf(v.Size.Total, "%d", &totalBytes)
+			if _, err := fmt.Sscanf(v.Size.Total, "%d", &totalBytes); err != nil {
+				return nil, fmt.Errorf("volume %q: parse size.total %q: %w", v.ID, v.Size.Total, err)
+			}
 		}
 		if v.Size.Used != "" {
-			fmt.Sscanf(v.Size.Used, "%d", &usedBytes)
+			if _, err := fmt.Sscanf(v.Size.Used, "%d", &usedBytes); err != nil {
+				return nil, fmt.Errorf("volume %q: parse size.used %q: %w", v.ID, v.Size.Used, err)
+			}
 		}
 		totalGB := float64(totalBytes) / (1024 * 1024 * 1024)
 		usedGB := float64(usedBytes) / (1024 * 1024 * 1024)
@@ -319,9 +326,6 @@ func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization,
 	}
 
 	d := parsed.Data
-	memTotalKB := d.Memory.MemTotal
-	memFreeKB := d.Memory.RealUsage // DSM's "real_usage" is used%, not bytes — handled below
-	_ = memFreeKB
 
 	// DSM's memory shape varies by version. The reliable fields are
 	// memory_size (total in MB on DSM 7) or mem_total (KB on older). Be
@@ -329,7 +333,7 @@ func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization,
 	const kib = 1024.0
 	const mib = 1024 * kib
 	const gib = 1024 * mib
-	memTotalBytes := float64(memTotalKB) * kib
+	memTotalBytes := float64(d.Memory.MemTotal) * kib
 	if d.Memory.MemorySize > 0 {
 		memTotalBytes = float64(d.Memory.MemorySize) * mib
 	}
@@ -355,28 +359,30 @@ func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization,
 	}, nil
 }
 
-// pickNetRate sums rx or tx across all reported interfaces. DSM reports a
-// per-interface array plus a "total" — we just take the total when present
-// and fall back to summing the per-interface entries.
+// pickNetRate returns the rx or tx rate. DSM reports a per-interface array
+// plus an aggregate "total" entry; we prefer the aggregate when present and
+// fall back to summing the per-interface entries. Single-pass: walk once,
+// remember the total if we see it, and accumulate the sum in parallel.
 func pickNetRate(nets []rawNetEntry, dir string) int64 {
-	for _, n := range nets {
-		if n.Device == "total" {
-			if dir == "rx" {
-				return n.Rx
-			}
-			return n.Tx
-		}
-	}
+	var total int64
+	var totalSeen bool
 	var sum int64
 	for _, n := range nets {
+		var v int64
+		if dir == "rx" {
+			v = n.Rx
+		} else {
+			v = n.Tx
+		}
 		if n.Device == "total" {
+			total = v
+			totalSeen = true
 			continue
 		}
-		if dir == "rx" {
-			sum += n.Rx
-		} else {
-			sum += n.Tx
-		}
+		sum += v
+	}
+	if totalSeen {
+		return total
 	}
 	return sum
 }

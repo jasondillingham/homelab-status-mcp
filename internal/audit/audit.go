@@ -148,8 +148,17 @@ func (l *Logger) rotate() error {
 }
 
 func (l *Logger) Close() error {
-	if l == nil || l.f == nil {
+	if l == nil {
 		return nil
 	}
-	return l.f.Close()
+	// Take the same mutex Write does so a Close happening concurrently with
+	// a write in flight (or with rotate's reassignment of l.f) doesn't race.
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
 }

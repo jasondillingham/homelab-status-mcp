@@ -93,8 +93,8 @@ func (c *Client) GetStatus(ctx context.Context, slug string) (*StatusPage, error
 		Description: cfg.Config.Description,
 	}
 
-	// Flatten publicGroupList into a Monitor slice and a per-id Type lookup.
-	monitorTypes := map[int]string{}
+	// Flatten publicGroupList into a Monitor slice. Per-monitor Type is
+	// captured in the Monitor struct itself; no separate index map needed.
 	for _, group := range cfg.PublicGroupList {
 		for _, m := range group.MonitorList {
 			page.Monitors = append(page.Monitors, Monitor{
@@ -102,7 +102,6 @@ func (c *Client) GetStatus(ctx context.Context, slug string) (*StatusPage, error
 				Name: m.Name,
 				Type: m.Type,
 			})
-			monitorTypes[m.ID] = m.Type
 		}
 	}
 
@@ -177,8 +176,8 @@ type rawHeartbeats struct {
 }
 
 func (c *Client) fetchPageConfig(ctx context.Context, slug string) (*rawPageConfig, error) {
-	url := fmt.Sprintf("%s/api/status-page/%s", c.baseURL, url.PathEscape(slug))
-	body, err := c.getJSON(ctx, url)
+	target := fmt.Sprintf("%s/api/status-page/%s", c.baseURL, url.PathEscape(slug))
+	body, err := c.getJSON(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("fetch status page config: %w", err)
 	}
@@ -190,8 +189,8 @@ func (c *Client) fetchPageConfig(ctx context.Context, slug string) (*rawPageConf
 }
 
 func (c *Client) fetchHeartbeats(ctx context.Context, slug string) (*rawHeartbeats, error) {
-	url := fmt.Sprintf("%s/api/status-page/heartbeat/%s", c.baseURL, url.PathEscape(slug))
-	body, err := c.getJSON(ctx, url)
+	target := fmt.Sprintf("%s/api/status-page/heartbeat/%s", c.baseURL, url.PathEscape(slug))
+	body, err := c.getJSON(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("fetch heartbeats: %w", err)
 	}
