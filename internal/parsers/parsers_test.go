@@ -95,6 +95,54 @@ func TestDockerPS(t *testing.T) {
 	}
 }
 
+func TestMountPoints(t *testing.T) {
+	mounts := MountPoints(fixture(t, "mount_typical.txt"))
+	if len(mounts) != 8 {
+		t.Fatalf("got %d mounts, want 8", len(mounts))
+	}
+
+	byTarget := map[string]MountPoint{}
+	for _, m := range mounts {
+		byTarget[m.Target] = m
+	}
+
+	root := byTarget["/"]
+	if root.Source != "/dev/nvme0n1p2" {
+		t.Errorf("/ source = %q", root.Source)
+	}
+	if root.FSType != "ext4" {
+		t.Errorf("/ fstype = %q", root.FSType)
+	}
+	if root.IsReadOnly {
+		t.Error("/ should not be read-only (rw in options)")
+	}
+	if root.IsRemote {
+		t.Error("/ should not be remote (ext4)")
+	}
+
+	nas := byTarget["/mnt/nas"]
+	if !nas.IsRemote {
+		t.Error("nfs4 mount should be flagged remote")
+	}
+	if nas.FSType != "nfs4" {
+		t.Errorf("nas fstype = %q", nas.FSType)
+	}
+
+	media := byTarget["/mnt/media"]
+	if !media.IsRemote {
+		t.Error("cifs mount should be flagged remote")
+	}
+
+	usb := byTarget["/mnt/usb"]
+	if !usb.IsReadOnly {
+		t.Error("/mnt/usb has 'ro' in options, should be flagged read-only")
+	}
+
+	if got := MountPoints(""); len(got) != 0 {
+		t.Errorf("empty input: got %v", got)
+	}
+}
+
 func TestFailedUnits(t *testing.T) {
 	units := FailedUnits(fixture(t, "systemctl_failed_typical.txt"))
 	if len(units) != 3 {
