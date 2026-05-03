@@ -23,15 +23,21 @@ Plus an audit log: every invocation lands in `~/.local/share/homelab-status-mcp/
 | Tool | What it does |
 |---|---|
 | `summary` | Parallel probe of every configured host: uptime, load, mem%, root disk%. The "tell me if anything's on fire" answer. |
-| `host_status host=X` | Detailed status for one host: load, memory bytes, all disk mounts |
+| `host_status host=X` | Detailed status for one host: load, memory bytes, all disk mounts. Per-probe failures are surfaced via a top-level `_errors` map rather than silently dropping fields. |
+| `host_capabilities [host=X] [probe_binaries=true]` | Report which tools each host's allowlist supports. With `probe_binaries=true`, also runs `command -v` per binary to confirm it's actually installed (requires `command -v` in the allowlist). Use this for onboarding and to verify allowlist coverage. |
 | `docker_ps host=X [all]` | Running (or all) containers with id, image, status, ports |
 | `docker_logs host=X container=Y [lines]` | Tail recent container logs |
 | `systemctl_status host=X unit=Y` | Service status |
 | `journalctl_tail host=X unit=Y [lines]` | Recent journal entries for a unit |
 | `ports host=X` | TCP listening sockets (ss -tlnp), parsed |
 | `processes host=X [by=cpu\|memory] [top=N]` | Top N processes |
-| `disk_health host=X [device]` | SMART health for one block device |
+| `disk_health host=X device=Y` | SMART health for one block device. `device` is required — pass e.g. `/dev/nvme0n1`. |
+| `wg_peers host=X` | List WireGuard interfaces and peers: endpoint, allowed-ips, last-handshake, transfer counts. |
 | `hosts` | List configured hosts and their allowlists |
+
+**Conditional registration.** Tools whose underlying command isn't in *any* host's allowlist are skipped at server boot — the server logs a one-line stderr warning per skipped tool. So if no host allows `docker ps`, the `docker_ps` tool simply doesn't exist on the surface; Claude can't try to call it.
+
+**Per-call pre-flight.** Every tool also checks the specific host's allowlist before dialing SSH and returns a clean "tool requires X in the host's allowlist, but Y's allowlist is: [...]" error if the host doesn't permit it.
 
 ## Install
 
