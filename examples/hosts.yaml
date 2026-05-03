@@ -41,6 +41,7 @@ hosts:
       - docker ps
       - docker logs
       - systemctl status
+      - systemctl list-units
       - journalctl -u
       - wg show
       - ip a

@@ -95,6 +95,45 @@ func TestDockerPS(t *testing.T) {
 	}
 }
 
+func TestFailedUnits(t *testing.T) {
+	units := FailedUnits(fixture(t, "systemctl_failed_typical.txt"))
+	if len(units) != 3 {
+		t.Fatalf("got %d units, want 3", len(units))
+	}
+
+	if units[0].Unit != "fwupd-refresh.service" {
+		t.Errorf("units[0].Unit = %q", units[0].Unit)
+	}
+	if units[0].Load != "loaded" {
+		t.Errorf("units[0].Load = %q", units[0].Load)
+	}
+	if units[0].Active != "failed" {
+		t.Errorf("units[0].Active = %q", units[0].Active)
+	}
+	if units[0].Description != "Refresh fwupd metadata and update motd" {
+		t.Errorf("units[0].Description = %q", units[0].Description)
+	}
+
+	// Multi-word descriptions get joined back together
+	if units[1].Description != "Failure handling of the snapd snap" {
+		t.Errorf("units[1].Description = %q (multi-word join broken)", units[1].Description)
+	}
+
+	// Header / footer / blank lines are skipped
+	clean := FailedUnits(`  UNIT  LOAD  ACTIVE  SUB  DESCRIPTION
+
+LOAD = Reflects whether...
+0 loaded units listed.`)
+	if len(clean) != 0 {
+		t.Errorf("non-bullet lines should be skipped: got %v", clean)
+	}
+
+	// Empty input
+	if got := FailedUnits(""); len(got) != 0 {
+		t.Errorf("empty input: got %v", got)
+	}
+}
+
 func TestIPRoutes(t *testing.T) {
 	routes := IPRoutes(fixture(t, "ip_route_typical.txt"))
 	if len(routes) != 5 {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jasondillingham/homelab-status-mcp/internal/parsers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -36,6 +37,40 @@ func (s *Server) registerSystemctlStatus() {
 				return errResult(err.Error()), nil, nil
 			}
 			return textResult(out), nil, nil
+		},
+	)
+}
+
+func (s *Server) registerFailedServices() {
+	type Input struct {
+		Host string `json:"host" jsonschema:"Host alias from config (required)"`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name: "failed_services",
+			Description: "List systemd units in the `failed` state on a host. Parses " +
+				"`systemctl list-units --state=failed --no-pager` into structured per-unit JSON: " +
+				"unit name, load state, active state, sub state, description. Useful for answering " +
+				"'is anything broken on host X?' in one tool call instead of triaging blindly.",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "failed_services", "systemctl list-units"); res != nil {
+				return res, nil, nil
+			}
+			cmd := "systemctl list-units --state=failed --no-pager"
+			out, err := s.runOnHost(ctx, in.Host, "failed_services", cmd)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			units := parsers.FailedUnits(out)
+			return textResult(jsonResult(map[string]any{
+				"host":         in.Host,
+				"failed_count": len(units),
+				"units":        units,
+			})), nil, nil
 		},
 	)
 }
