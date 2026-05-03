@@ -42,6 +42,15 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
+const errBodyMax = 512
+
+func truncForError(b []byte) string {
+	if len(b) <= errBodyMax {
+		return string(b)
+	}
+	return string(b[:errBodyMax]) + "...[truncated]"
+}
+
 // EnvCredentials reads HOME_ASSISTANT_URL/TOKEN from the environment.
 // Returns an error naming any missing pieces.
 func EnvCredentials() (baseURL, token string, err error) {
@@ -81,8 +90,20 @@ func NewClient(baseURL, token string) (*Client, error) {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
-		http:    &http.Client{Timeout: 15 * time.Second},
+		http:    newHTTPClient(),
 	}, nil
+}
+
+// newHTTPClient refuses to follow redirects. HA's REST API doesn't issue
+// them; a redirect from a user-supplied HA URL could land us on an
+// internal-network service we shouldn't be probing.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // State is one entity's current state, trimmed to the fields a homelab
@@ -202,7 +223,7 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("home assistant returned 404 for %s — verify HOME_ASSISTANT_URL points at a running HA instance", target)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("home assistant HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("home assistant HTTP %d: %s", resp.StatusCode, truncForError(body))
 	}
 	return body, nil
 }

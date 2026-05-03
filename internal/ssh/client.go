@@ -72,9 +72,28 @@ func resolveHostKeyCallback(path string) gossh.HostKeyCallback {
 	return cb
 }
 
+// DefaultCommandTimeout is the wall-clock cap on a single remote command
+// when the caller's ctx has no deadline. Without this, a hung remote
+// (network glitch mid-output, frozen sshd, runaway journal tail) would
+// pin the tool call until the MCP client gives up — which may be never.
+// 30s comfortably covers everything the read-only tools issue (`uptime`,
+// `df`, `apt list --upgradable`, `journalctl -n 100 --no-pager`, etc.).
+const DefaultCommandTimeout = 30 * time.Second
+
 // Run executes command on the named host, enforcing the allowlist and
 // rejecting shell injection metacharacters. Output is captured and returned.
 func (c *Client) Run(ctx context.Context, hostName, command string) (*Result, error) {
+	// Apply a default deadline if the caller didn't set one. Tools called
+	// via the MCP SDK usually inherit a ctx with timeout, but defense in
+	// depth — a misconfigured client or a future code path could pass a
+	// background ctx, and a hung command shouldn't be able to pin the
+	// goroutine indefinitely.
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultCommandTimeout)
+		defer cancel()
+	}
+
 	host, ok := c.hosts[hostName]
 	if !ok {
 		return nil, fmt.Errorf("unknown host %q (configured: %v)", hostName, hostNames(c.hosts))

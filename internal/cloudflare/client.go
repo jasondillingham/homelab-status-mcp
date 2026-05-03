@@ -52,6 +52,18 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
+// errBodyMax caps how much of the upstream body we splice into error
+// messages. A 50 MB unparseable body should produce a short, useful
+// diagnostic — not flood the audit log and MCP transcript.
+const errBodyMax = 512
+
+func truncForError(b []byte) string {
+	if len(b) <= errBodyMax {
+		return string(b)
+	}
+	return string(b[:errBodyMax]) + "...[truncated]"
+}
+
 // EnvCredentials reads CLOUDFLARE_API_TOKEN from the environment. Returns
 // an error if it's missing.
 func EnvCredentials() (token string, err error) {
@@ -70,14 +82,37 @@ func EnvAccountID() string {
 }
 
 type Client struct {
-	token string
-	http  *http.Client
+	token   string
+	apiBase string // overridable via WithBaseURL for tests; defaults to package apiBase
+	http    *http.Client
 }
 
 func NewClient(token string) *Client {
 	return &Client{
-		token: token,
-		http:  &http.Client{Timeout: 15 * time.Second},
+		token:   token,
+		apiBase: apiBase,
+		http:    newHTTPClient(),
+	}
+}
+
+// WithBaseURL overrides the API base URL. Intended for tests against
+// httptest servers — production callers should not use this.
+func (c *Client) WithBaseURL(base string) *Client {
+	c.apiBase = strings.TrimRight(base, "/")
+	return c
+}
+
+// newHTTPClient refuses to follow redirects. Cloudflare's v4 API doesn't
+// redirect, but a compromised DNS / TLS path could redirect us into
+// internal services. Belt-and-suspenders: Go strips Authorization on
+// cross-host redirects since 1.7, but blocking the follow entirely is
+// stricter and removes any ambiguity about what we're talking to.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -129,7 +164,7 @@ func (c *Client) fetchZonePage(ctx context.Context, page int) ([]Zone, int, erro
 	q := url.Values{}
 	q.Set("page", fmt.Sprintf("%d", page))
 	q.Set("per_page", "50")
-	target := apiBase + "/zones?" + q.Encode()
+	target := c.apiBase + "/zones?" + q.Encode()
 
 	body, err := c.get(ctx, target)
 	if err != nil {
@@ -149,7 +184,7 @@ func (c *Client) fetchZonePage(ctx context.Context, page int) ([]Zone, int, erro
 		} `json:"result_info"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, 0, fmt.Errorf("parse zones response: %w (body: %s)", err, string(body))
+		return nil, 0, fmt.Errorf("parse zones response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, 0, fmt.Errorf("cloudflare zones API: %s", apiErrorString(parsed.Errors))
@@ -198,7 +233,7 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("cloudflare returned 401 — verify CLOUDFLARE_API_TOKEN is valid and has the required scope")
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("cloudflare HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("cloudflare HTTP %d: %s", resp.StatusCode, truncForError(body))
 	}
 	return body, nil
 }
@@ -214,7 +249,7 @@ type Account struct {
 // Returns an error if the token has no account access (some scoped tokens
 // are zone-only and can't list accounts).
 func (c *Client) ResolveAccountID(ctx context.Context) (string, error) {
-	body, err := c.get(ctx, apiBase+"/accounts?per_page=50")
+	body, err := c.get(ctx, c.apiBase+"/accounts?per_page=50")
 	if err != nil {
 		return "", fmt.Errorf("list accounts: %w", err)
 	}
@@ -261,7 +296,7 @@ func (c *Client) ListPagesProjects(ctx context.Context, accountID string) ([]Pag
 	if accountID == "" {
 		return nil, fmt.Errorf("account_id is required")
 	}
-	target := fmt.Sprintf("%s/accounts/%s/pages/projects?per_page=50", apiBase, url.PathEscape(accountID))
+	target := fmt.Sprintf("%s/accounts/%s/pages/projects?per_page=50", c.apiBase, url.PathEscape(accountID))
 	body, err := c.get(ctx, target)
 	if err != nil {
 		return nil, err
@@ -272,7 +307,7 @@ func (c *Client) ListPagesProjects(ctx context.Context, accountID string) ([]Pag
 		Result  []rawPagesProject `json:"result"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse pages response: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse pages response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, fmt.Errorf("cloudflare pages API: %s", apiErrorString(parsed.Errors))
@@ -320,7 +355,7 @@ func (c *Client) ListTunnels(ctx context.Context, accountID string) ([]Tunnel, e
 	q := url.Values{}
 	q.Set("is_deleted", "false")
 	q.Set("per_page", "50")
-	target := fmt.Sprintf("%s/accounts/%s/cfd_tunnel?%s", apiBase, url.PathEscape(accountID), q.Encode())
+	target := fmt.Sprintf("%s/accounts/%s/cfd_tunnel?%s", c.apiBase, url.PathEscape(accountID), q.Encode())
 	body, err := c.get(ctx, target)
 	if err != nil {
 		return nil, err
@@ -331,7 +366,7 @@ func (c *Client) ListTunnels(ctx context.Context, accountID string) ([]Tunnel, e
 		Result  []rawTunnel `json:"result"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse tunnels response: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse tunnels response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, fmt.Errorf("cloudflare tunnels API: %s", apiErrorString(parsed.Errors))
@@ -395,7 +430,7 @@ func (c *Client) fetchDNSPage(ctx context.Context, zoneID, recordType string, pa
 	if recordType != "" {
 		q.Set("type", recordType)
 	}
-	target := fmt.Sprintf("%s/zones/%s/dns_records?%s", apiBase, url.PathEscape(zoneID), q.Encode())
+	target := fmt.Sprintf("%s/zones/%s/dns_records?%s", c.apiBase, url.PathEscape(zoneID), q.Encode())
 	body, err := c.get(ctx, target)
 	if err != nil {
 		return nil, 0, err
@@ -409,7 +444,7 @@ func (c *Client) fetchDNSPage(ctx context.Context, zoneID, recordType string, pa
 		} `json:"result_info"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, 0, fmt.Errorf("parse dns_records response: %w (body: %s)", err, string(body))
+		return nil, 0, fmt.Errorf("parse dns_records response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, 0, fmt.Errorf("cloudflare dns_records API: %s", apiErrorString(parsed.Errors))
@@ -430,7 +465,7 @@ func (c *Client) ResolveZoneID(ctx context.Context, zoneName string) (string, er
 	}
 	q := url.Values{}
 	q.Set("name", zoneName)
-	target := apiBase + "/zones?" + q.Encode()
+	target := c.apiBase + "/zones?" + q.Encode()
 	body, err := c.get(ctx, target)
 	if err != nil {
 		return "", err
@@ -480,7 +515,7 @@ func (c *Client) ListPagesDeployments(ctx context.Context, accountID, projectNam
 	q := url.Values{}
 	q.Set("per_page", fmt.Sprintf("%d", limit))
 	target := fmt.Sprintf("%s/accounts/%s/pages/projects/%s/deployments?%s",
-		apiBase, url.PathEscape(accountID), url.PathEscape(projectName), q.Encode())
+		c.apiBase, url.PathEscape(accountID), url.PathEscape(projectName), q.Encode())
 	body, err := c.get(ctx, target)
 	if err != nil {
 		return nil, err
@@ -500,7 +535,7 @@ func (c *Client) ListPagesDeployments(ctx context.Context, accountID, projectNam
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse deployments response: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse deployments response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, fmt.Errorf("cloudflare deployments API: %s", apiErrorString(parsed.Errors))

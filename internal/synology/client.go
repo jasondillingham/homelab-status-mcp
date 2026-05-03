@@ -47,6 +47,21 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
+// errBodyMax caps how much of the upstream response body we splice into
+// error messages. Without this, a 50 MB response that we couldn't parse
+// would render as a 50 MB error string in the audit log + MCP transcript.
+const errBodyMax = 512
+
+// truncForError returns body as a string, truncating to errBodyMax with a
+// "...[truncated]" sentinel. Used in error wrapping where we want the head
+// of the body for diagnostics without dumping megabytes.
+func truncForError(b []byte) string {
+	if len(b) <= errBodyMax {
+		return string(b)
+	}
+	return string(b[:errBodyMax]) + "...[truncated]"
+}
+
 // EnvCredentials reads SYNOLOGY_BASE_URL/USERNAME/PASSWORD from the
 // environment. Returns an error if any of the three is missing — callers
 // should pass that error straight through to the user so they know exactly
@@ -97,8 +112,23 @@ func NewClient(baseURL, username, password string) (*Client, error) {
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		username: username,
 		password: password,
-		http:     &http.Client{Timeout: 15 * time.Second},
+		http:     newHTTPClient(),
 	}, nil
+}
+
+// newHTTPClient builds the Client used for every DSM call. Refuses to
+// follow redirects: Synology's web API doesn't issue them in normal
+// operation, and a compromised or misconfigured DSM could redirect to
+// internal-network services (SSRF) or strip our POST body and resubmit.
+// Authorization is in a session cookie, not a header — Go's default
+// stripping doesn't help here, so we just don't redirect at all.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // login authenticates against /webapi/auth.cgi and returns the session ID
@@ -145,14 +175,14 @@ func (c *Client) login(ctx context.Context) (string, error) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", fmt.Errorf("parse login response: %w (body: %s)", err, string(body))
+		return "", fmt.Errorf("parse login response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return "", fmt.Errorf("synology login failed (DSM error code %d) — verify SYNOLOGY_USERNAME/PASSWORD; the user may need 'Web API' permission",
 			parsed.Error.Code)
 	}
 	if parsed.Data.SID == "" {
-		return "", fmt.Errorf("synology login returned empty sid (body: %s)", string(body))
+		return "", fmt.Errorf("synology login returned empty sid (body: %s)", truncForError(body))
 	}
 	return parsed.Data.SID, nil
 }
@@ -227,7 +257,7 @@ func (c *Client) LoadVolumes(ctx context.Context) ([]Volume, error) {
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("synology storage returned HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("synology storage returned HTTP %d: %s", resp.StatusCode, truncForError(body))
 	}
 
 	var parsed struct {
@@ -240,7 +270,7 @@ func (c *Client) LoadVolumes(ctx context.Context) ([]Volume, error) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse storage response: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse storage response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, fmt.Errorf("synology storage call failed (DSM error code %d)", parsed.Error.Code)
@@ -340,7 +370,7 @@ func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization,
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("synology utilization returned HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("synology utilization returned HTTP %d: %s", resp.StatusCode, truncForError(body))
 	}
 
 	var parsed struct {
@@ -351,7 +381,7 @@ func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization,
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse utilization response: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse utilization response: %w (body: %s)", err, truncForError(body))
 	}
 	if !parsed.Success {
 		return nil, fmt.Errorf("synology utilization call failed (DSM error code %d)", parsed.Error.Code)

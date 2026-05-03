@@ -139,6 +139,105 @@ func TestListZonesAgainstFakeAPI(t *testing.T) {
 	}
 }
 
+// TestListZonesPaginationCap — ListZones must stop at maxPages even when
+// the API claims more pages exist. Without the cap, an account with
+// thousands of zones would fan out into a huge memory blowup. Test serves
+// a fake API that always reports total_pages = maxPages + 10 to confirm
+// the loop bails out at the cap with a clear truncation error.
+func TestListZonesPaginationCap(t *testing.T) {
+	var pageHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pageHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"result": []map[string]any{
+				{"id": "zone-x", "name": "x.test", "status": "active"},
+			},
+			"result_info": map[string]any{
+				"page":        pageHits,
+				"per_page":    50,
+				"total_pages": maxPages + 10, // claim more pages than the cap allows
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient("token").WithBaseURL(srv.URL)
+	_, err := c.ListZones(context.Background())
+	if err == nil {
+		t.Fatal("expected pagination cap error, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeded") {
+		t.Errorf("error should mention 'exceeded', got: %v", err)
+	}
+	if pageHits != maxPages {
+		t.Errorf("expected exactly maxPages (%d) page fetches before bailing, got %d",
+			maxPages, pageHits)
+	}
+}
+
+// TestListDNSRecordsPaginationCap — same cap on DNS records. A zone with
+// 50k records would otherwise pull all of them into memory.
+func TestListDNSRecordsPaginationCap(t *testing.T) {
+	var pageHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pageHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"result": []map[string]any{
+				{"id": "rec-x", "type": "A", "name": "x.test", "content": "1.2.3.4"},
+			},
+			"result_info": map[string]any{
+				"total_pages": maxPages + 5,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient("token").WithBaseURL(srv.URL)
+	_, err := c.ListDNSRecords(context.Background(), "fake-zone-id", "")
+	if err == nil {
+		t.Fatal("expected pagination cap error, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeded") {
+		t.Errorf("error should mention 'exceeded', got: %v", err)
+	}
+	if pageHits != maxPages {
+		t.Errorf("expected exactly maxPages (%d) page fetches, got %d",
+			maxPages, pageHits)
+	}
+}
+
+// TestListZonesStopsAtTotalPages — the normal case: when the API reports
+// fewer pages than the cap, the loop stops at total_pages, not at the cap.
+// Asserts the cap doesn't accidentally over-fetch.
+func TestListZonesStopsAtTotalPages(t *testing.T) {
+	var pageHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pageHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"result": []map[string]any{
+				{"id": "z" + r.URL.Query().Get("page"), "name": "x.test", "status": "active"},
+			},
+			"result_info": map[string]any{"total_pages": 3},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient("token").WithBaseURL(srv.URL)
+	zones, err := c.ListZones(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if pageHits != 3 {
+		t.Errorf("expected 3 page fetches, got %d", pageHits)
+	}
+	if len(zones) != 3 {
+		t.Errorf("expected 3 zones, got %d", len(zones))
+	}
+}
+
 func TestGetReturnsHelpfulErrorOn401(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)

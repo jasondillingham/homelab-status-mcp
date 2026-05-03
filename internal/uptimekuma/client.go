@@ -33,6 +33,15 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
+const errBodyMax = 512
+
+func truncForError(b []byte) string {
+	if len(b) <= errBodyMax {
+		return string(b)
+	}
+	return string(b[:errBodyMax]) + "...[truncated]"
+}
+
 // Monitor is one entry as exposed by a Kuma status page.
 type Monitor struct {
 	ID   int    `json:"id"`
@@ -82,8 +91,20 @@ func NewClient(baseURL string) (*Client, error) {
 	}
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 10 * time.Second},
+		http:    newHTTPClient(),
 	}, nil
+}
+
+// newHTTPClient refuses to follow redirects. Kuma's status-page endpoints
+// don't redirect; a redirect from a user-supplied Kuma URL could land us
+// on an internal-network service we shouldn't probe.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // GetStatus fetches a public status page by slug and returns its monitors
@@ -199,7 +220,7 @@ func (c *Client) fetchPageConfig(ctx context.Context, slug string) (*rawPageConf
 	}
 	var cfg rawPageConfig
 	if err := json.Unmarshal(body, &cfg); err != nil {
-		return nil, fmt.Errorf("parse status page config: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse status page config: %w (body: %s)", err, truncForError(body))
 	}
 	return &cfg, nil
 }
@@ -212,7 +233,7 @@ func (c *Client) fetchHeartbeats(ctx context.Context, slug string) (*rawHeartbea
 	}
 	var hb rawHeartbeats
 	if err := json.Unmarshal(body, &hb); err != nil {
-		return nil, fmt.Errorf("parse heartbeats: %w (body: %s)", err, string(body))
+		return nil, fmt.Errorf("parse heartbeats: %w (body: %s)", err, truncForError(body))
 	}
 	return &hb, nil
 }
@@ -232,7 +253,7 @@ func (c *Client) getJSON(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncForError(body))
 	}
 	return body, nil
 }

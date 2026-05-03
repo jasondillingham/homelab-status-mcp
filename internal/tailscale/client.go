@@ -44,6 +44,15 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
+const errBodyMax = 512
+
+func truncForError(b []byte) string {
+	if len(b) <= errBodyMax {
+		return string(b)
+	}
+	return string(b[:errBodyMax]) + "...[truncated]"
+}
+
 // EnvCredentials reads TAILSCALE_API_TOKEN / TAILSCALE_TAILNET from env.
 func EnvCredentials() (token, tailnet string, err error) {
 	token = strings.TrimSpace(os.Getenv("TAILSCALE_API_TOKEN"))
@@ -72,7 +81,20 @@ func NewClient(token, tailnet string) *Client {
 	return &Client{
 		token:   token,
 		tailnet: tailnet,
-		http:    &http.Client{Timeout: 15 * time.Second},
+		http:    newHTTPClient(),
+	}
+}
+
+// newHTTPClient refuses to follow redirects. Tailscale's API doesn't
+// redirect; blocking the follow removes any ambiguity about what we're
+// talking to and stops a hijacked DNS / TLS path from steering us
+// elsewhere.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -197,7 +219,7 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("tailscale returned 404 — verify TAILSCALE_TAILNET=%q (use the tailnet name from your admin console URL, or '-' for the default)", c.tailnet)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("tailscale HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("tailscale HTTP %d: %s", resp.StatusCode, truncForError(body))
 	}
 	return body, nil
 }
