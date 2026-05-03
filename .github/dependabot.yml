@@ -1,0 +1,23 @@
+version: 2
+
+updates:
+  # Go module dependencies — weekly on Mondays. golang.org/x/crypto/ssh
+  # is a security-sensitive dep; weekly keeps it close to upstream.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - go
+
+  # GitHub Actions workflow dependencies — monthly is plenty.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    labels:
+      - dependencies
+      - github-actions
