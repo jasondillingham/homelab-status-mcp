@@ -76,6 +76,10 @@ func (s *Server) registerTools() {
 	// kuma_status doesn't use SSH at all — it talks to an HTTP endpoint
 	// the user names per-call. Always available; tool handles bad inputs.
 	s.registerKumaStatus()
+	// synology_volumes also bypasses SSH (talks DSM API). Reads creds from
+	// SYNOLOGY_* env vars rather than tool inputs to keep them out of the
+	// conversation transcript.
+	s.registerSynologyVolumes()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools

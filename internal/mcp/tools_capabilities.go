@@ -17,6 +17,7 @@ var alwaysOnTools = []string{
 	"hosts",
 	"host_capabilities",
 	"kuma_status",
+	"synology_volumes",
 }
 
 func (s *Server) registerHostCapabilities() {
