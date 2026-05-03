@@ -34,3 +34,7 @@ hosts:
       - journalctl -u
       - wg show
       - ip a
+      # `command -v` is optional; only needed if you want host_capabilities
+      # to report which binaries are actually installed (probe_binaries=true).
+      # Reconnaissance value is low — it only reports binary presence.
+      - command -v
