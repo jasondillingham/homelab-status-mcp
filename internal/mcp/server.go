@@ -72,6 +72,9 @@ func (s *Server) registerTools() {
 	s.registerHostStatus()
 	s.registerHosts()
 	s.registerHostCapabilities()
+	// kuma_status doesn't use SSH at all — it talks to an HTTP endpoint
+	// the user names per-call. Always available; tool handles bad inputs.
+	s.registerKumaStatus()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools

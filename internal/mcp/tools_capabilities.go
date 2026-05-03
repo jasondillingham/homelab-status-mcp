@@ -16,6 +16,7 @@ var alwaysOnTools = []string{
 	"host_status",
 	"hosts",
 	"host_capabilities",
+	"kuma_status",
 }
 
 func (s *Server) registerHostCapabilities() {
