@@ -22,7 +22,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	auditLog, err := audit.New(cfg.AuditLogPath)
+	maxSize := cfg.AuditLogMaxSizeMB * 1024 * 1024
+	auditLog, err := audit.New(cfg.AuditLogPath, maxSize, cfg.AuditLogMaxFiles)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "audit log error: %v\n", err)
 		os.Exit(1)

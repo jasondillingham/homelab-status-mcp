@@ -12,6 +12,10 @@
 # tools the server's built-in tools want to run. Trim to taste.
 
 audit_log_path: ~/.local/share/homelab-status-mcp/audit.log
+# Rotate the audit log when it exceeds this many MB; keep the latest N
+# rotated copies. Defaults are 10 MB / 5 files.
+# audit_log_max_size_mb: 10
+# audit_log_max_files: 5
 
 # SSH host-key verification. Default behavior reads ~/.ssh/known_hosts and
 # rejects connections to hosts whose key doesn't match. Set to "insecure"

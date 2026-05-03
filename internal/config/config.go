@@ -19,6 +19,13 @@ type Host struct {
 type Config struct {
 	Hosts        map[string]*Host `yaml:"hosts"`
 	AuditLogPath string           `yaml:"audit_log_path,omitempty"`
+	// AuditLogMaxSizeMB controls when the audit log rotates. When the file
+	// exceeds this many MB, it's renamed to audit.log.1 and a fresh file
+	// opens. Defaults to 10 MB if unset.
+	AuditLogMaxSizeMB int64 `yaml:"audit_log_max_size_mb,omitempty"`
+	// AuditLogMaxFiles caps how many rotated copies are kept (audit.log.1
+	// through audit.log.N). Defaults to 5 if unset.
+	AuditLogMaxFiles int `yaml:"audit_log_max_files,omitempty"`
 	// KnownHostsPath is the file used to verify SSH server host keys. When
 	// unset, defaults to ~/.ssh/known_hosts. The literal string "insecure"
 	// disables verification (TOFU mode) — useful for ephemeral test hosts
