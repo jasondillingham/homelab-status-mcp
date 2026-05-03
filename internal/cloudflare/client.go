@@ -38,6 +38,13 @@ func EnvCredentials() (token string, err error) {
 	return token, nil
 }
 
+// EnvAccountID reads CLOUDFLARE_ACCOUNT_ID from the environment. Optional —
+// callers that don't set it can use ResolveAccountID to pick the first
+// account the token can see.
+func EnvAccountID() string {
+	return strings.TrimSpace(os.Getenv("CLOUDFLARE_ACCOUNT_ID"))
+}
+
 type Client struct {
 	token string
 	http  *http.Client
@@ -160,6 +167,189 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("cloudflare HTTP %d: %s", resp.StatusCode, string(body))
 	}
 	return body, nil
+}
+
+// Account is one entry from /accounts.
+type Account struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ResolveAccountID returns the first account the token can see — callers
+// that didn't set CLOUDFLARE_ACCOUNT_ID can use this to discover one.
+// Returns an error if the token has no account access (some scoped tokens
+// are zone-only and can't list accounts).
+func (c *Client) ResolveAccountID(ctx context.Context) (string, error) {
+	body, err := c.get(ctx, apiBase+"/accounts?per_page=50")
+	if err != nil {
+		return "", fmt.Errorf("list accounts: %w", err)
+	}
+	var parsed struct {
+		Success bool       `json:"success"`
+		Errors  []apiError `json:"errors"`
+		Result  []Account  `json:"result"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("parse accounts: %w", err)
+	}
+	if !parsed.Success {
+		return "", fmt.Errorf("cloudflare accounts API: %s", apiErrorString(parsed.Errors))
+	}
+	if len(parsed.Result) == 0 {
+		return "", fmt.Errorf("token has no account access — generate a token with Account scope, or set CLOUDFLARE_ACCOUNT_ID explicitly")
+	}
+	return parsed.Result[0].ID, nil
+}
+
+// PagesProject is one Cloudflare Pages project.
+type PagesProject struct {
+	Name             string             `json:"name"`
+	ID               string             `json:"id"`
+	Domains          []string           `json:"domains,omitempty"`
+	Subdomain        string             `json:"subdomain,omitempty"`
+	ProductionBranch string             `json:"production_branch,omitempty"`
+	CreatedOn        string             `json:"created_on,omitempty"`
+	LatestDeployment *PagesDeployment   `json:"latest_deployment,omitempty"`
+}
+
+// PagesDeployment is the latest deployment summary for a project.
+type PagesDeployment struct {
+	ID            string `json:"id"`
+	URL           string `json:"url,omitempty"`
+	Environment   string `json:"environment,omitempty"`
+	CreatedOn     string `json:"created_on,omitempty"`
+	LatestStage   string `json:"latest_stage,omitempty"`
+	LatestStatus  string `json:"latest_status,omitempty"`
+}
+
+// ListPagesProjects fetches Pages projects under the given account.
+func (c *Client) ListPagesProjects(ctx context.Context, accountID string) ([]PagesProject, error) {
+	if accountID == "" {
+		return nil, fmt.Errorf("account_id is required")
+	}
+	target := fmt.Sprintf("%s/accounts/%s/pages/projects?per_page=50", apiBase, url.PathEscape(accountID))
+	body, err := c.get(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Success bool             `json:"success"`
+		Errors  []apiError       `json:"errors"`
+		Result  []rawPagesProject `json:"result"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("parse pages response: %w (body: %s)", err, string(body))
+	}
+	if !parsed.Success {
+		return nil, fmt.Errorf("cloudflare pages API: %s", apiErrorString(parsed.Errors))
+	}
+	out := make([]PagesProject, 0, len(parsed.Result))
+	for _, p := range parsed.Result {
+		entry := PagesProject{
+			Name:             p.Name,
+			ID:               p.ID,
+			Domains:          p.Domains,
+			Subdomain:        p.Subdomain,
+			ProductionBranch: p.Source.Config.ProductionBranch,
+			CreatedOn:        p.CreatedOn,
+		}
+		if p.LatestDeployment.ID != "" {
+			entry.LatestDeployment = &PagesDeployment{
+				ID:           p.LatestDeployment.ID,
+				URL:          p.LatestDeployment.URL,
+				Environment:  p.LatestDeployment.Environment,
+				CreatedOn:    p.LatestDeployment.CreatedOn,
+				LatestStage:  p.LatestDeployment.LatestStage.Name,
+				LatestStatus: p.LatestDeployment.LatestStage.Status,
+			}
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// Tunnel is one cloudflared tunnel.
+type Tunnel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Status      string `json:"status,omitempty"`
+	CreatedAt   string `json:"created_at,omitempty"`
+	DeletedAt   string `json:"deleted_at,omitempty"`
+	ConnsActive int    `json:"conns_active,omitempty"`
+}
+
+// ListTunnels fetches cloudflared tunnels under the given account.
+func (c *Client) ListTunnels(ctx context.Context, accountID string) ([]Tunnel, error) {
+	if accountID == "" {
+		return nil, fmt.Errorf("account_id is required")
+	}
+	q := url.Values{}
+	q.Set("is_deleted", "false")
+	q.Set("per_page", "50")
+	target := fmt.Sprintf("%s/accounts/%s/cfd_tunnel?%s", apiBase, url.PathEscape(accountID), q.Encode())
+	body, err := c.get(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Success bool        `json:"success"`
+		Errors  []apiError  `json:"errors"`
+		Result  []rawTunnel `json:"result"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("parse tunnels response: %w (body: %s)", err, string(body))
+	}
+	if !parsed.Success {
+		return nil, fmt.Errorf("cloudflare tunnels API: %s", apiErrorString(parsed.Errors))
+	}
+	out := make([]Tunnel, 0, len(parsed.Result))
+	for _, t := range parsed.Result {
+		out = append(out, Tunnel{
+			ID:          t.ID,
+			Name:        t.Name,
+			Status:      t.Status,
+			CreatedAt:   t.CreatedAt,
+			DeletedAt:   t.DeletedAt,
+			ConnsActive: len(t.Connections),
+		})
+	}
+	return out, nil
+}
+
+type rawPagesProject struct {
+	Name      string   `json:"name"`
+	ID        string   `json:"id"`
+	Domains   []string `json:"domains"`
+	Subdomain string   `json:"subdomain"`
+	CreatedOn string   `json:"created_on"`
+	Source    struct {
+		Config struct {
+			ProductionBranch string `json:"production_branch"`
+		} `json:"config"`
+	} `json:"source"`
+	LatestDeployment struct {
+		ID          string `json:"id"`
+		URL         string `json:"url"`
+		Environment string `json:"environment"`
+		CreatedOn   string `json:"created_on"`
+		LatestStage struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"latest_stage"`
+	} `json:"latest_deployment"`
+}
+
+type rawTunnel struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Status      string   `json:"status"`
+	CreatedAt   string   `json:"created_at"`
+	DeletedAt   string   `json:"deleted_at"`
+	Connections []rawTunnelConn `json:"connections"`
+}
+
+type rawTunnelConn struct {
+	ID string `json:"id"`
 }
 
 type rawZone struct {

@@ -20,6 +20,8 @@ var alwaysOnTools = []string{
 	"synology_volumes",
 	"synology_system",
 	"cloudflare_zones",
+	"cloudflare_pages",
+	"cloudflare_tunnels",
 }
 
 func (s *Server) registerHostCapabilities() {

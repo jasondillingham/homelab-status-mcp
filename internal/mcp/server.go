@@ -82,9 +82,13 @@ func (s *Server) registerTools() {
 	// out of the conversation transcript.
 	s.registerSynologyVolumes()
 	s.registerSynologySystem()
-	// cloudflare_zones bypasses SSH too — talks the Cloudflare REST API
-	// using a scoped API token from CLOUDFLARE_API_TOKEN env var.
+	// cloudflare_* tools bypass SSH too — talk the Cloudflare REST API
+	// using a scoped API token from CLOUDFLARE_API_TOKEN env var. Pages
+	// and tunnels additionally need an account scope; account_id auto-
+	// resolves from CLOUDFLARE_ACCOUNT_ID or by listing accounts.
 	s.registerCloudflareZones()
+	s.registerCloudflarePages()
+	s.registerCloudflareTunnels()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools
