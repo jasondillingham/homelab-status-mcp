@@ -39,6 +39,28 @@ func (s *Server) Run(ctx context.Context) error {
 	return s.mcpServer.Run(ctx, transport)
 }
 
+// conditionalTool describes a tool whose registration is gated on at least
+// one host's allowlist permitting its underlying command prefix.
+type conditionalTool struct {
+	Name   string
+	Prefix string
+}
+
+// conditionalToolCatalog is the source of truth for which optional tools
+// exist and what command prefix each requires. Both registerTools (boot-time
+// gating) and host_capabilities (introspection) read from it.
+func conditionalToolCatalog() []conditionalTool {
+	return []conditionalTool{
+		{"docker_ps", "docker ps"},
+		{"docker_logs", "docker logs"},
+		{"systemctl_status", "systemctl status"},
+		{"journalctl_tail", "journalctl -u"},
+		{"ports", "ss -tlnp"},
+		{"processes", "ps -eo"},
+		{"disk_health", "smartctl -H"},
+	}
+}
+
 func (s *Server) registerTools() {
 	// Always-on tools: they either work everywhere or tolerate per-probe
 	// failures gracefully (summary/host_status fan out to several commands
@@ -46,30 +68,27 @@ func (s *Server) registerTools() {
 	s.registerSummary()
 	s.registerHostStatus()
 	s.registerHosts()
+	s.registerHostCapabilities()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools
 	// keeps the surface honest — Claude won't try to call a tool that's
 	// guaranteed to fail. Per-call pre-flight in each handler still rejects
 	// cross-host mismatches (host A allows it, host B doesn't).
-	conditionals := []struct {
-		name     string
-		prefix   string
-		register func()
-	}{
-		{"docker_ps", "docker ps", s.registerDockerPS},
-		{"docker_logs", "docker logs", s.registerDockerLogs},
-		{"systemctl_status", "systemctl status", s.registerSystemctlStatus},
-		{"journalctl_tail", "journalctl -u", s.registerJournalctlTail},
-		{"ports", "ss -tlnp", s.registerPorts},
-		{"processes", "ps -eo", s.registerProcesses},
-		{"disk_health", "smartctl -H", s.registerDiskHealth},
+	registers := map[string]func(){
+		"docker_ps":        s.registerDockerPS,
+		"docker_logs":      s.registerDockerLogs,
+		"systemctl_status": s.registerSystemctlStatus,
+		"journalctl_tail":  s.registerJournalctlTail,
+		"ports":            s.registerPorts,
+		"processes":        s.registerProcesses,
+		"disk_health":      s.registerDiskHealth,
 	}
-	for _, t := range conditionals {
-		if s.anyHostAllowsPrefix(t.prefix) {
-			t.register()
+	for _, t := range conditionalToolCatalog() {
+		if s.anyHostAllowsPrefix(t.Prefix) {
+			registers[t.Name]()
 		} else {
-			log.Printf("homelab-mcp: skipping tool %q — no configured host has %q in its allowlist", t.name, t.prefix)
+			log.Printf("homelab-mcp: skipping tool %q — no configured host has %q in its allowlist", t.Name, t.Prefix)
 		}
 	}
 }
