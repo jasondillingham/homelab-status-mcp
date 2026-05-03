@@ -20,7 +20,7 @@ type Server struct {
 func NewServer(cfg *config.Config, auditLog *audit.Logger) *Server {
 	s := &Server{
 		config: cfg,
-		ssh:    ssh.New(cfg.Hosts),
+		ssh:    ssh.New(cfg.Hosts, cfg.KnownHostsPath),
 		audit:  auditLog,
 	}
 	s.mcpServer = mcp.NewServer(

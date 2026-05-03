@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jasondillingham/homelab-status-mcp/internal/config"
 	gossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // Result is the structured outcome of running a command on a remote host.
@@ -27,16 +29,47 @@ type Result struct {
 
 // Client opens (and caches) SSH sessions to configured hosts.
 type Client struct {
-	hosts map[string]*config.Host
-	mu    sync.Mutex
-	conns map[string]*gossh.Client
+	hosts           map[string]*config.Host
+	mu              sync.Mutex
+	conns           map[string]*gossh.Client
+	hostKeyCallback gossh.HostKeyCallback
 }
 
-func New(hosts map[string]*config.Host) *Client {
+// New constructs a Client. knownHostsPath is the file to use for host-key
+// verification; pass "" to use ~/.ssh/known_hosts, or "insecure" to disable
+// verification entirely (TOFU mode). If the resolved file doesn't exist, the
+// client falls back to insecure mode with a one-line stderr warning rather
+// than failing to start — homelab boxes often haven't been SSH'd to from
+// the MCP host yet, and a hard failure on the first probe is bad UX.
+func New(hosts map[string]*config.Host, knownHostsPath string) *Client {
+	cb := resolveHostKeyCallback(knownHostsPath)
 	return &Client{
-		hosts: hosts,
-		conns: make(map[string]*gossh.Client),
+		hosts:           hosts,
+		conns:           make(map[string]*gossh.Client),
+		hostKeyCallback: cb,
 	}
+}
+
+func resolveHostKeyCallback(path string) gossh.HostKeyCallback {
+	if path == "" || path == "insecure" {
+		if path == "insecure" {
+			log.Printf("homelab-mcp: SSH host key verification DISABLED (known_hosts_path=insecure). " +
+				"OK on a contained homelab LAN; not recommended over untrusted networks.")
+		}
+		return gossh.InsecureIgnoreHostKey()
+	}
+	if _, err := os.Stat(path); err != nil {
+		log.Printf("homelab-mcp: known_hosts file %q not found (%v). Falling back to insecure mode. "+
+			"SSH to your hosts once from this machine to populate ~/.ssh/known_hosts, or set "+
+			"known_hosts_path: insecure in your config to suppress this warning.", path, err)
+		return gossh.InsecureIgnoreHostKey()
+	}
+	cb, err := knownhosts.New(path)
+	if err != nil {
+		log.Printf("homelab-mcp: parse known_hosts %q failed (%v). Falling back to insecure mode.", path, err)
+		return gossh.InsecureIgnoreHostKey()
+	}
+	return cb
 }
 
 // Run executes command on the named host, enforcing the allowlist and
@@ -140,7 +173,7 @@ func (c *Client) dial(host *config.Host) (*gossh.Client, error) {
 	cfg := &gossh.ClientConfig{
 		User:            host.User,
 		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		HostKeyCallback: c.hostKeyCallback,
 		Timeout:         10 * time.Second,
 	}
 

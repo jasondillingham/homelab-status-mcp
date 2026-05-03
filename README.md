@@ -122,9 +122,14 @@ A few tools shell out to binaries that aren't always installed by default. If a 
 
 → calls `ports host=prod-web`, returns the matching listener.
 
+## SSH host-key verification
+
+Each connection is verified against `~/.ssh/known_hosts` by default. Override the path via `known_hosts_path` in the top-level config, or pass the literal string `insecure` to disable verification entirely (TOFU mode — fine for ephemeral testing on a trusted LAN, not for production).
+
+If the configured `known_hosts` file doesn't exist, the server logs a one-line stderr warning and falls back to insecure mode rather than refusing to start. SSH from the MCP host to each target host once before relying on verification, so the keys land in the file.
+
 ## What's *not* in v0.1
 
-- **No SSH host key verification.** The client uses `InsecureIgnoreHostKey()` — a TOFU (trust-on-first-use) gap. Acceptable on a contained homelab LAN where you control DNS and the routing path; **not** acceptable if your hosts are reachable over an untrusted network. `known_hosts`-based verification is on the v0.2 roadmap.
 - No API integrations yet (Synology, Cloudflare, Uptime Kuma, Home Assistant). Coming in v0.2.
 - No streaming `journalctl -f` or `docker logs -f`. The MCP transport buffers full responses. Streaming is v0.2 territory.
 - No mutation tools. Won't add them — see the guardrails above.

@@ -19,11 +19,19 @@ type Host struct {
 type Config struct {
 	Hosts        map[string]*Host `yaml:"hosts"`
 	AuditLogPath string           `yaml:"audit_log_path,omitempty"`
+	// KnownHostsPath is the file used to verify SSH server host keys. When
+	// unset, defaults to ~/.ssh/known_hosts. The literal string "insecure"
+	// disables verification (TOFU mode) — useful for ephemeral test hosts
+	// but not for production. If the resolved file doesn't exist, the
+	// server logs a one-line stderr warning and falls back to insecure
+	// mode rather than refusing to start.
+	KnownHostsPath string `yaml:"known_hosts_path,omitempty"`
 }
 
 func defaults() *Config {
 	return &Config{
-		AuditLogPath: "~/.local/share/homelab-status-mcp/audit.log",
+		AuditLogPath:   "~/.local/share/homelab-status-mcp/audit.log",
+		KnownHostsPath: "~/.ssh/known_hosts",
 	}
 }
 
@@ -52,6 +60,10 @@ func Load(path string) (*Config, error) {
 	if cfg.AuditLogPath != "" && cfg.AuditLogPath[0] == '~' {
 		home, _ := os.UserHomeDir()
 		cfg.AuditLogPath = filepath.Join(home, cfg.AuditLogPath[1:])
+	}
+	if cfg.KnownHostsPath != "" && cfg.KnownHostsPath != "insecure" && cfg.KnownHostsPath[0] == '~' {
+		home, _ := os.UserHomeDir()
+		cfg.KnownHostsPath = filepath.Join(home, cfg.KnownHostsPath[1:])
 	}
 
 	for name, h := range cfg.Hosts {

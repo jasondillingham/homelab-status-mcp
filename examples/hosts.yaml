@@ -13,6 +13,12 @@
 
 audit_log_path: ~/.local/share/homelab-status-mcp/audit.log
 
+# SSH host-key verification. Default behavior reads ~/.ssh/known_hosts and
+# rejects connections to hosts whose key doesn't match. Set to "insecure"
+# to disable verification (TOFU mode) — fine for ephemeral testing on a
+# trusted LAN, but not recommended for production.
+# known_hosts_path: ~/.ssh/known_hosts
+
 hosts:
   example-host:
     address: 192.168.1.50
