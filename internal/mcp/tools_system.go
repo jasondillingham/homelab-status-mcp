@@ -94,6 +94,46 @@ func (s *Server) registerProcesses() {
 	)
 }
 
+func (s *Server) registerMountPoints() {
+	type Input struct {
+		Host string `json:"host" jsonschema:"Host alias from config (required)"`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name: "mount_points",
+			Description: "List filesystem mounts on a host. Parses `mount` output into structured " +
+				"per-mount JSON: source, target, fstype, options (parsed list), plus derived flags " +
+				"(read_only, remote — true for nfs/cifs/sshfs/fuse). Useful for answering 'is my NAS " +
+				"mount writable?' or 'what fuse filesystems are mounted?'",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "mount_points", "mount"); res != nil {
+				return res, nil, nil
+			}
+			out, err := s.runOnHost(ctx, in.Host, "mount_points", "mount")
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			mounts := parsers.MountPoints(out)
+			remoteCount := 0
+			for _, m := range mounts {
+				if m.IsRemote {
+					remoteCount++
+				}
+			}
+			return textResult(jsonResult(map[string]any{
+				"host":         in.Host,
+				"mount_count":  len(mounts),
+				"remote_count": remoteCount,
+				"mounts":       mounts,
+			})), nil, nil
+		},
+	)
+}
+
 func (s *Server) registerDiskHealth() {
 	type Input struct {
 		Host   string `json:"host" jsonschema:"Host alias from config (required)"`
