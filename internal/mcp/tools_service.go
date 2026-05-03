@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -71,6 +72,12 @@ func (s *Server) registerJournalctlTail() {
 			out, err := s.runOnHost(ctx, in.Host, "journalctl_tail", cmd)
 			if err != nil {
 				return errResult(err.Error()), nil, nil
+			}
+			// Distinguish "no journal entries" from "logs returned" — empty
+			// output happens when the unit exists but hasn't logged anything
+			// recent. Returning a literal empty string is confusing UX.
+			if strings.TrimSpace(out) == "" {
+				return textResult(fmt.Sprintf("(no journal entries for unit %q on %s — unit may exist but has no recent logs in the journal)", in.Unit, in.Host)), nil, nil
 			}
 			return textResult(out), nil, nil
 		},
