@@ -177,12 +177,62 @@ func (c *Client) dial(host *config.Host) (*gossh.Client, error) {
 		Timeout:         10 * time.Second,
 	}
 
-	client, err := gossh.Dial("tcp", addr, cfg)
-	if err != nil {
-		return nil, err
+	// Retry the dial on transient network failures. Two retries with brief
+	// backoff covers most flaky-connection cases without making real
+	// failures (auth issues, host unreachable for real) take noticeably
+	// longer. We don't retry on host-key mismatch or auth errors — those
+	// are deterministic and retry won't help.
+	const maxAttempts = 3
+	var client *gossh.Client
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		client, lastErr = gossh.Dial("tcp", addr, cfg)
+		if lastErr == nil {
+			break
+		}
+		if !isRetryableDialError(lastErr) {
+			return nil, lastErr
+		}
+		if attempt < maxAttempts {
+			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
+		}
+	}
+	if lastErr != nil {
+		return nil, lastErr
 	}
 	c.conns[addr] = client
 	return client, nil
+}
+
+// isRetryableDialError returns true for errors that look like transient
+// network conditions (connection refused mid-handshake, EOF, timeout). Auth
+// failures and host-key mismatches are deterministic — retrying won't help
+// and could mask the real cause if the operator is debugging.
+func isRetryableDialError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	// gossh wraps errors in opaque strings; we have to grep them. Avoid
+	// matching anything that contains "auth" or "key" — those are real
+	// problems we want to surface immediately.
+	if strings.Contains(msg, "auth") || strings.Contains(msg, "host key") {
+		return false
+	}
+	for _, marker := range []string{
+		"i/o timeout",
+		"connection refused",
+		"connection reset",
+		"EOF",
+		"broken pipe",
+		"no route to host",
+		"network is unreachable",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) Close() error {
