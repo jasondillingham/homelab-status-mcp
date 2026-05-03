@@ -22,9 +22,9 @@ func (s *Server) registerDockerPS() {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
 			}
-			cmd := `docker ps --format {{json .}}`
+			cmd := `docker ps --format '{{json .}}'`
 			if in.All {
-				cmd = `docker ps -a --format {{json .}}`
+				cmd = `docker ps -a --format '{{json .}}'`
 			}
 			out, err := s.runOnHost(ctx, in.Host, "docker_ps", cmd)
 			if err != nil {
