@@ -95,6 +95,81 @@ func TestDockerPS(t *testing.T) {
 	}
 }
 
+func TestAptUpdates(t *testing.T) {
+	updates := AptUpdates(fixture(t, "apt_upgradable_typical.txt"))
+	if len(updates) != 5 {
+		t.Fatalf("got %d updates, want 5", len(updates))
+	}
+
+	// curl is a security update — should be flagged
+	curl := updates[0]
+	if curl.Package != "curl" {
+		t.Errorf("updates[0].Package = %q", curl.Package)
+	}
+	if !curl.IsSecurity {
+		t.Error("curl from jammy-security should be flagged is_security=true")
+	}
+	if curl.NewVersion != "7.81.0-1ubuntu1.20" {
+		t.Errorf("curl new version = %q", curl.NewVersion)
+	}
+	if curl.CurrentVersion != "7.81.0-1ubuntu1.18" {
+		t.Errorf("curl current version = %q", curl.CurrentVersion)
+	}
+
+	// docker-ce is from jammy (no security suffix) — not a security update
+	docker := updates[1]
+	if docker.Package != "docker-ce" {
+		t.Errorf("updates[1].Package = %q", docker.Package)
+	}
+	if docker.IsSecurity {
+		t.Error("docker-ce from jammy should NOT be flagged is_security")
+	}
+
+	// Empty input + Listing... header should yield empty
+	if got := AptUpdates("Listing... Done\n"); len(got) != 0 {
+		t.Errorf("only-header input returned %d updates", len(got))
+	}
+}
+
+func TestZFSPools(t *testing.T) {
+	pools := ZFSPools(fixture(t, "zpool_status_typical.txt"))
+	if len(pools) != 2 {
+		t.Fatalf("got %d pools, want 2", len(pools))
+	}
+
+	tank := pools[0]
+	if tank.Name != "tank" {
+		t.Errorf("pools[0].Name = %q", tank.Name)
+	}
+	if tank.State != "ONLINE" {
+		t.Errorf("tank state = %q, want ONLINE", tank.State)
+	}
+	// 4 vdevs: tank, mirror-0, sda, sdb
+	if len(tank.Vdevs) != 4 {
+		t.Errorf("tank vdev count = %d, want 4", len(tank.Vdevs))
+	}
+
+	backup := pools[1]
+	if backup.State != "DEGRADED" {
+		t.Errorf("backup state = %q, want DEGRADED", backup.State)
+	}
+	// One of the vdevs should be OFFLINE
+	foundOffline := false
+	for _, v := range backup.Vdevs {
+		if v.State == "OFFLINE" {
+			foundOffline = true
+		}
+	}
+	if !foundOffline {
+		t.Error("expected an OFFLINE vdev in the backup pool")
+	}
+
+	// Empty input is well-behaved
+	if got := ZFSPools(""); len(got) != 0 {
+		t.Errorf("empty input: got %v", got)
+	}
+}
+
 func TestMountPoints(t *testing.T) {
 	mounts := MountPoints(fixture(t, "mount_typical.txt"))
 	if len(mounts) != 8 {

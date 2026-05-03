@@ -1,0 +1,6 @@
+Listing... Done
+curl/jammy-security 7.81.0-1ubuntu1.20 amd64 [upgradable from: 7.81.0-1ubuntu1.18]
+docker-ce/jammy 5:27.4.1-1~ubuntu.22.04~jammy amd64 [upgradable from: 5:27.0.1-1~ubuntu.22.04~jammy]
+linux-image-generic/jammy-security 5.15.0.119.119 amd64 [upgradable from: 5.15.0.117.117]
+openssl/jammy-security 3.0.2-0ubuntu1.18 amd64 [upgradable from: 3.0.2-0ubuntu1.15]
+nodejs/jammy 20.11.0-1nodesource1 amd64 [upgradable from: 20.10.0-1nodesource1]

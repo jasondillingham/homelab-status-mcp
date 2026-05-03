@@ -64,6 +64,9 @@ func conditionalToolCatalog() []conditionalTool {
 		{"tailscale_peers", "tailscale status"},
 		{"network_routes", "ip route"},
 		{"mount_points", "mount"},
+		{"apt_updates", "apt list"},
+		{"reboot_required", "cat /var/run/reboot-required"},
+		{"zfs_pools", "zpool status"},
 	}
 }
 
@@ -121,6 +124,9 @@ func (s *Server) registerTools() {
 		"tailscale_peers":  s.registerTailscalePeers,
 		"network_routes":   s.registerNetworkRoutes,
 		"mount_points":     s.registerMountPoints,
+		"apt_updates":      s.registerAptUpdates,
+		"reboot_required":  s.registerRebootRequired,
+		"zfs_pools":        s.registerZFSPools,
 	}
 	for _, t := range conditionalToolCatalog() {
 		if s.anyHostAllowsPrefix(t.Prefix) {
