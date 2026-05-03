@@ -47,6 +47,9 @@ hosts:
       - ip a
       - ip route
       - mount
+      - apt list
+      - cat /var/run/reboot-required
+      - zpool status
       # Add `tailscale status` to the allowlist if you want the
       # tailscale_peers tool. Requires the tailscale binary on the host.
       # - tailscale status
