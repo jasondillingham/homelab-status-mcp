@@ -10,8 +10,39 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// ExitError is returned by runOnHost when the SSH transport worked but the
+// remote command exited non-zero. Distinguishing this from a transport
+// failure (dial timeout, auth, ctx cancel) lets callers like reboot_required
+// silently treat exit-code failures as "expected absence of state" while
+// still surfacing real transport errors to the user.
+//
+// Use errors.As to detect:
+//
+//	var exitErr *ExitError
+//	if errors.As(err, &exitErr) {
+//	    // remote command ran but exited non-zero
+//	}
+//
+// The Error() string preserves the historical format ("X on host exited N: stderr")
+// so callers that only display the error see no change.
+type ExitError struct {
+	Host     string
+	Command  string
+	ExitCode int
+	Stderr   string
+}
+
+func (e *ExitError) Error() string {
+	return fmt.Sprintf("%s on %s exited %d: %s", e.Command, e.Host, e.ExitCode, e.Stderr)
+}
+
 // runOnHost wraps s.ssh.Run with audit logging. Tools should call this instead
 // of s.ssh.Run directly so every invocation lands in the audit log.
+//
+// Returns:
+//   - (stdout, nil) on success
+//   - (combined-output, *ExitError) when the remote command ran but exited non-zero
+//   - ("", err) for transport errors (dial, auth, host-key, ctx cancel)
 func (s *Server) runOnHost(ctx context.Context, hostName, toolName, command string) (string, error) {
 	r, err := s.ssh.Run(ctx, hostName, command)
 
@@ -33,8 +64,12 @@ func (s *Server) runOnHost(ctx context.Context, hostName, toolName, command stri
 	}
 	s.audit.Write(entry)
 	if r.ExitCode != 0 {
-		return r.CombinedOutput(), fmt.Errorf("%s on %s exited %d: %s",
-			command, hostName, r.ExitCode, r.Stderr)
+		return r.CombinedOutput(), &ExitError{
+			Host:     hostName,
+			Command:  command,
+			ExitCode: r.ExitCode,
+			Stderr:   r.Stderr,
+		}
 	}
 	return r.Stdout, nil
 }

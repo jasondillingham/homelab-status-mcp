@@ -136,7 +136,31 @@ func (s *Server) registerTools() {
 	// keeps the surface honest — Claude won't try to call a tool that's
 	// guaranteed to fail. Per-call pre-flight in each handler still rejects
 	// cross-host mismatches (host A allows it, host B doesn't).
-	registers := map[string]func(){
+	registers := s.conditionalRegisters()
+	for _, t := range conditionalToolCatalog() {
+		fn, ok := registers[t.Name]
+		if !ok {
+			// Boot-time failure beats a silent mis-registration. The catalog
+			// and registers map are both code in this package, so a missing
+			// entry is a programmer error caught by TestConditionalRegisters
+			// CatalogParity — but we keep this guard in case the test was
+			// skipped.
+			log.Fatalf("homelab-mcp: catalog tool %q has no entry in conditionalRegisters() — fix server.go", t.Name)
+		}
+		if s.anyHostAllowsPrefix(t.Prefix) {
+			fn()
+		} else {
+			log.Printf("homelab-mcp: skipping tool %q — no configured host has %q in its allowlist", t.Name, t.Prefix)
+		}
+	}
+}
+
+// conditionalRegisters returns the name→register-function map for every
+// conditional tool. Extracted from registerTools so the consistency test
+// can verify it's in sync with conditionalToolCatalog without booting the
+// MCP server.
+func (s *Server) conditionalRegisters() map[string]func() {
+	return map[string]func(){
 		"docker_ps":        s.registerDockerPS,
 		"docker_logs":      s.registerDockerLogs,
 		"systemctl_status": s.registerSystemctlStatus,
@@ -153,13 +177,6 @@ func (s *Server) registerTools() {
 		"apt_updates":      s.registerAptUpdates,
 		"reboot_required":  s.registerRebootRequired,
 		"zfs_pools":        s.registerZFSPools,
-	}
-	for _, t := range conditionalToolCatalog() {
-		if s.anyHostAllowsPrefix(t.Prefix) {
-			registers[t.Name]()
-		} else {
-			log.Printf("homelab-mcp: skipping tool %q — no configured host has %q in its allowlist", t.Name, t.Prefix)
-		}
 	}
 }
 

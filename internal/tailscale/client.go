@@ -28,6 +28,22 @@ import (
 
 const apiBase = "https://api.tailscale.com/api/v2"
 
+// maxResponseBytes caps every response body we read. Tailscale device list
+// is small JSON (KB, not MB); cap protects against a misconfigured /
+// compromised endpoint trying to OOM the MCP.
+const maxResponseBytes = 50 << 20
+
+func readCapped(r io.Reader) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > maxResponseBytes {
+		return nil, fmt.Errorf("response exceeded %d-byte cap", maxResponseBytes)
+	}
+	return buf, nil
+}
+
 // EnvCredentials reads TAILSCALE_API_TOKEN / TAILSCALE_TAILNET from env.
 func EnvCredentials() (token, tailnet string, err error) {
 	token = strings.TrimSpace(os.Getenv("TAILSCALE_API_TOKEN"))
@@ -60,16 +76,33 @@ func NewClient(token, tailnet string) *Client {
 	}
 }
 
+// OnlineThresholdMinutes is how recently a device's lastSeen must be to
+// flag Online=true. Tailscale's API has no authoritative "online" field —
+// we synthesize it from lastSeen recency. 15 minutes is a balance:
+//   - Idle laptops on Wi-Fi may not refresh lastSeen on every keepalive,
+//     so a 5-minute threshold misclassified them as offline.
+//   - 15 minutes still catches genuinely-offline devices (a truly
+//     unreachable device's lastSeen rapidly grows past this).
+//
+// Tools surface this constant so callers know how Online was computed and
+// can apply their own threshold against LastSeenMinutesAgo if 15m is wrong
+// for their use case.
+const OnlineThresholdMinutes = 15
+
 // Device is one entry from /tailnet/{tailnet}/devices.
 type Device struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Hostname          string   `json:"hostname,omitempty"`
-	OS                string   `json:"os,omitempty"`
-	Addresses         []string `json:"addresses,omitempty"` // tailnet IPs
-	User              string   `json:"user,omitempty"`
-	LastSeen          string   `json:"last_seen,omitempty"`
-	Online            bool     `json:"online"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Hostname string   `json:"hostname,omitempty"`
+	OS       string   `json:"os,omitempty"`
+	Addresses []string `json:"addresses,omitempty"` // tailnet IPs
+	User     string   `json:"user,omitempty"`
+	LastSeen string   `json:"last_seen,omitempty"`
+	// LastSeenMinutesAgo is computed from LastSeen at fetch time. -1 when
+	// LastSeen is missing or unparseable. The raw number; callers that
+	// dislike the OnlineThresholdMinutes default can apply their own.
+	LastSeenMinutesAgo int  `json:"last_seen_minutes_ago"`
+	Online             bool `json:"online"` // LastSeenMinutesAgo >= 0 && < OnlineThresholdMinutes
 	Authorized        bool     `json:"authorized"`
 	IsExternal        bool     `json:"is_external,omitempty"`
 	UpdateAvailable   bool     `json:"update_available,omitempty"`
@@ -95,35 +128,51 @@ func (c *Client) ListDevices(ctx context.Context) ([]Device, error) {
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("parse devices response: %w", err)
 	}
-	out := make([]Device, 0, len(parsed.Devices))
-	now := time.Now().UTC()
-	for _, d := range parsed.Devices {
-		// "online" isn't a literal API field — derive from lastSeen recency
-		// (within the last 5 minutes is a reasonable "online" threshold).
-		online := false
+	return mapDevices(parsed.Devices, time.Now().UTC()), nil
+}
+
+// mapDevices converts raw API devices into the MCP-facing Device shape and
+// computes LastSeenMinutesAgo / Online from the lastSeen timestamp.
+// Extracted from ListDevices so tests can exercise the classification
+// logic directly without faking the HTTP transport.
+//
+// `now` is passed in (rather than read inside) so tests can pin time and
+// avoid flakiness — production callers always pass time.Now().UTC().
+func mapDevices(raw []rawDevice, now time.Time) []Device {
+	out := make([]Device, 0, len(raw))
+	for _, d := range raw {
+		minutesAgo := -1
 		if t, err := time.Parse(time.RFC3339, d.LastSeen); err == nil {
-			online = now.Sub(t) < 5*time.Minute
+			delta := now.Sub(t)
+			if delta < 0 {
+				// Clock skew between us and Tailscale's API: clamp to 0
+				// rather than report a negative "minutes ago."
+				delta = 0
+			}
+			minutesAgo = int(delta.Minutes())
 		}
+		online := minutesAgo >= 0 && minutesAgo < OnlineThresholdMinutes
 		out = append(out, Device{
-			ID:                d.ID,
-			Name:              d.Name,
-			Hostname:          d.Hostname,
-			OS:                d.OS,
-			Addresses:         d.Addresses,
-			User:              d.User,
-			LastSeen:          d.LastSeen,
-			Online:            online,
-			Authorized:        d.Authorized,
-			IsExternal:        d.IsExternal,
-			UpdateAvailable:   d.UpdateAvailable,
-			ClientVersion:     d.ClientVersion,
-			AdvertisedRoutes:  d.AdvertisedRoutes,
-			EnabledRoutes:     d.EnabledRoutes,
-			KeyExpiryDisabled: d.KeyExpiryDisabled,
-			Expires:           d.Expires,
+			ID:                 d.ID,
+			Name:               d.Name,
+			Hostname:           d.Hostname,
+			OS:                 d.OS,
+			Addresses:          d.Addresses,
+			User:               d.User,
+			LastSeen:           d.LastSeen,
+			LastSeenMinutesAgo: minutesAgo,
+			Online:             online,
+			Authorized:         d.Authorized,
+			IsExternal:         d.IsExternal,
+			UpdateAvailable:    d.UpdateAvailable,
+			ClientVersion:      d.ClientVersion,
+			AdvertisedRoutes:   d.AdvertisedRoutes,
+			EnabledRoutes:      d.EnabledRoutes,
+			KeyExpiryDisabled:  d.KeyExpiryDisabled,
+			Expires:            d.Expires,
 		})
 	}
-	return out, nil
+	return out
 }
 
 func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
@@ -137,7 +186,7 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("tailscale request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,10 @@
 package synology
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -121,6 +125,108 @@ func TestPickNetRateSumsWhenNoTotal(t *testing.T) {
 	}
 	if got := pickNetRate(nets, "tx"); got != 600 {
 		t.Errorf("tx sum = %d, want 600", got)
+	}
+}
+
+// TestLoginNeverPutsCredentialsInURL verifies the login call uses POST with
+// a form body — credentials must NOT appear in the request URL or query.
+// Earlier versions sent passwd= as a URL query parameter, which leaks via
+// *url.Error wrapping when http.Client.Do fails (Go's url.Error includes
+// the full URL in its Error() string), plus DSM access logs and any
+// reverse-proxy access log between the MCP and DSM.
+func TestLoginNeverPutsCredentialsInURL(t *testing.T) {
+	const (
+		username = "test-user"
+		password = "super-secret-passwd-do-not-leak"
+	)
+
+	var capturedURL, capturedRawQuery, capturedMethod, capturedBody, capturedContentType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedURL = r.URL.String()
+		capturedRawQuery = r.URL.RawQuery
+		capturedMethod = r.Method
+		capturedContentType = r.Header.Get("Content-Type")
+		bodyBytes, _ := io.ReadAll(r.Body)
+		capturedBody = string(bodyBytes)
+		// Return a syntactically-valid login response so the client doesn't error out.
+		_, _ = w.Write([]byte(`{"success":true,"data":{"sid":"FAKESID"}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, username, password)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	sid, err := c.login(context.Background())
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if sid != "FAKESID" {
+		t.Errorf("expected FAKESID, got %q", sid)
+	}
+
+	if capturedMethod != http.MethodPost {
+		t.Errorf("expected POST method, got %q", capturedMethod)
+	}
+	if capturedRawQuery != "" {
+		t.Errorf("URL must have no query — credentials in URL leak via DSM/proxy logs and *url.Error. Got query: %q", capturedRawQuery)
+	}
+	if strings.Contains(capturedURL, password) {
+		t.Errorf("password found in request URL — leak vector. URL: %q", capturedURL)
+	}
+	if strings.Contains(capturedURL, username) {
+		t.Errorf("username found in request URL — leak vector. URL: %q", capturedURL)
+	}
+	if !strings.Contains(capturedBody, "passwd="+password) {
+		t.Errorf("expected password in form body, got body: %q", capturedBody)
+	}
+	if capturedContentType != "application/x-www-form-urlencoded" {
+		t.Errorf("expected x-www-form-urlencoded Content-Type, got %q", capturedContentType)
+	}
+}
+
+// TestLoadVolumesNeverPutsSIDInURL — same guarantee for the data calls.
+// SID is a session credential; keeping it out of the URL keeps it out of
+// access logs and *url.Error strings.
+func TestLoadVolumesNeverPutsSIDInURL(t *testing.T) {
+	var loginHits, dataHits int
+	var dataURL, dataRawQuery, dataMethod string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/webapi/auth.cgi":
+			loginHits++
+			// Return a fake SID for both login and logout.
+			_, _ = w.Write([]byte(`{"success":true,"data":{"sid":"FAKESID-99"}}`))
+		case "/webapi/entry.cgi":
+			dataHits++
+			dataURL = r.URL.String()
+			dataRawQuery = r.URL.RawQuery
+			dataMethod = r.Method
+			_, _ = w.Write([]byte(`{"success":true,"data":{"volumes":[]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "u", "p")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if _, err := c.LoadVolumes(context.Background()); err != nil {
+		t.Fatalf("LoadVolumes: %v", err)
+	}
+	if dataHits == 0 {
+		t.Fatal("data endpoint was never hit — test plumbing is wrong")
+	}
+	if dataMethod != http.MethodPost {
+		t.Errorf("data call should be POST, got %q", dataMethod)
+	}
+	if dataRawQuery != "" {
+		t.Errorf("data URL must have no query (SID would leak); got query: %q full URL: %q", dataRawQuery, dataURL)
+	}
+	if strings.Contains(dataURL, "FAKESID-99") {
+		t.Errorf("SID found in data URL — leak vector. URL: %q", dataURL)
 	}
 }
 

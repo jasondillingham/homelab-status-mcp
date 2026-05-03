@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jasondillingham/homelab-status-mcp/internal/parsers"
@@ -63,14 +65,28 @@ func (s *Server) registerRebootRequired() {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
 			}
-			if res := s.assertHostAllowsPrefix(in.Host, "reboot_required", "test -f"); res != nil {
+			if res := s.assertHostAllowsPrefix(in.Host, "reboot_required", "cat /var/run/reboot-required"); res != nil {
 				return res, nil, nil
 			}
-			// "test -f /var/run/reboot-required" exits 0 if present, 1 if absent.
-			// runOnHost surfaces a non-zero exit as an error, so we use cat
-			// instead — empty output means "not required."
+			// File *existence* is the signal on Debian/Ubuntu; the file is
+			// often empty. cat exits 0 if present, exit 1 if absent. We need
+			// to distinguish "file absent" (exit 1, normal "no reboot needed"
+			// case) from "SSH dial failed" (transport error, surface to user)
+			// — without that distinction a flaky SSH connection silently
+			// reports "reboot not required" which is dangerously misleading.
 			out, err := s.runOnHost(ctx, in.Host, "reboot_required", "cat /var/run/reboot-required")
-			required := err == nil && strings.TrimSpace(out) != ""
+			var exitErr *ExitError
+			required := false
+			switch {
+			case err == nil:
+				required = true
+			case errors.As(err, &exitErr):
+				// remote command ran cleanly, just exited non-zero → file missing
+				required = false
+			default:
+				// transport / dial / ctx error — operator can't tell what's true
+				return errResult(fmt.Sprintf("could not check reboot status on %s: %v", in.Host, err)), nil, nil
+			}
 
 			result := map[string]any{
 				"host":             in.Host,

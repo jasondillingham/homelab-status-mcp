@@ -250,8 +250,13 @@ func (c *Client) Close() error {
 // checkInjection rejects shell metacharacters that could be used to chain or
 // redirect commands. Tools should never assemble commands using string
 // concatenation of untrusted args, but this is defense-in-depth.
+//
+// Newline / carriage return are included because POSIX shells treat them
+// as command separators — equivalent to ';' for chaining. The regex-based
+// validators in mcp/validate.go already reject \n in user input, but this
+// guards against a future tool author forgetting to validate.
 func checkInjection(command string) error {
-	dangerous := []string{";", "|", "`", "$(", "${", "&&", "||", ">", "<", "&"}
+	dangerous := []string{";", "|", "`", "$(", "${", "&&", "||", ">", "<", "&", "\n", "\r"}
 	for _, d := range dangerous {
 		if strings.Contains(command, d) {
 			return fmt.Errorf("command rejected: contains shell metacharacter %q", d)

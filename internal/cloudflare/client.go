@@ -28,6 +28,30 @@ import (
 
 const apiBase = "https://api.cloudflare.com/client/v4"
 
+// maxResponseBytes caps every response body we read. Cloudflare responses
+// are small JSON; a 50 MB body would mean either a misconfigured proxy or
+// a compromised endpoint trying to OOM the MCP.
+const maxResponseBytes = 50 << 20
+
+// maxPages caps pagination loops (ListZones, ListDNSRecords). 50 pages at
+// 100 records/page = 5,000 records — well past any realistic homelab. If
+// you legitimately have more, raise the cap; we'd rather surface that
+// edge case explicitly than block forever.
+const maxPages = 50
+
+// readCapped is io.ReadAll with a hard byte limit. Reads one byte past the
+// cap so we can detect overflow versus an exact-fit response.
+func readCapped(r io.Reader) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > maxResponseBytes {
+		return nil, fmt.Errorf("response exceeded %d-byte cap", maxResponseBytes)
+	}
+	return buf, nil
+}
+
 // EnvCredentials reads CLOUDFLARE_API_TOKEN from the environment. Returns
 // an error if it's missing.
 func EnvCredentials() (token string, err error) {
@@ -78,7 +102,9 @@ type Zone struct {
 }
 
 // ListZones fetches all zones the API token has visibility into. Paginates
-// through results — Cloudflare returns up to 50 per page by default.
+// through results — Cloudflare returns up to 50 per page by default. Stops
+// at maxPages to bound memory + latency on accounts with thousands of
+// zones; the truncation surfaces as a fmt.Errorf.
 func (c *Client) ListZones(ctx context.Context) ([]Zone, error) {
 	var out []Zone
 	page := 1
@@ -90,6 +116,9 @@ func (c *Client) ListZones(ctx context.Context) ([]Zone, error) {
 		out = append(out, zones...)
 		if page >= totalPages {
 			break
+		}
+		if page >= maxPages {
+			return nil, fmt.Errorf("zones list exceeded %d pages — refusing to load all %d pages to avoid memory blowup; raise maxPages in cloudflare/client.go if you legitimately need more", maxPages, totalPages)
 		}
 		page++
 	}
@@ -161,7 +190,7 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("cloudflare request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +363,8 @@ type DNSRecord struct {
 }
 
 // ListDNSRecords fetches DNS records for a zone. Optionally filter by record
-// type (e.g. "A", "CNAME"). Paginates through results.
+// type (e.g. "A", "CNAME"). Paginates through results, capped at maxPages
+// to avoid pulling tens of thousands of records into memory.
 func (c *Client) ListDNSRecords(ctx context.Context, zoneID, recordType string) ([]DNSRecord, error) {
 	if zoneID == "" {
 		return nil, fmt.Errorf("zone_id is required")
@@ -349,6 +379,9 @@ func (c *Client) ListDNSRecords(ctx context.Context, zoneID, recordType string) 
 		out = append(out, records...)
 		if page >= totalPages {
 			break
+		}
+		if page >= maxPages {
+			return nil, fmt.Errorf("dns_records list exceeded %d pages — refusing to load all %d pages; filter by type or raise maxPages in cloudflare/client.go", maxPages, totalPages)
 		}
 		page++
 	}

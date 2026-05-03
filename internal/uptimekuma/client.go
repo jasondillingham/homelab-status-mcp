@@ -17,6 +17,22 @@ import (
 	"time"
 )
 
+// maxResponseBytes caps every response body we read. Kuma status-page
+// payloads are small JSON; 50 MB is well past anything legitimate and
+// stops a misconfigured / compromised endpoint from OOM'ing the MCP.
+const maxResponseBytes = 50 << 20
+
+func readCapped(r io.Reader) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > maxResponseBytes {
+		return nil, fmt.Errorf("response exceeded %d-byte cap", maxResponseBytes)
+	}
+	return buf, nil
+}
+
 // Monitor is one entry as exposed by a Kuma status page.
 type Monitor struct {
 	ID   int    `json:"id"`
@@ -211,7 +227,7 @@ func (c *Client) getJSON(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}

@@ -26,6 +26,22 @@ import (
 	"time"
 )
 
+// maxResponseBytes caps every response body we read. HA /api/states on a
+// big instance can run a few MB; 50 MB is well past that and stops a
+// misconfigured / compromised endpoint from OOM'ing the MCP.
+const maxResponseBytes = 50 << 20
+
+func readCapped(r io.Reader) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > maxResponseBytes {
+		return nil, fmt.Errorf("response exceeded %d-byte cap", maxResponseBytes)
+	}
+	return buf, nil
+}
+
 // EnvCredentials reads HOME_ASSISTANT_URL/TOKEN from the environment.
 // Returns an error naming any missing pieces.
 func EnvCredentials() (baseURL, token string, err error) {
@@ -175,7 +191,7 @@ func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, fmt.Errorf("home assistant request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}

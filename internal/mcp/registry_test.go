@@ -71,6 +71,38 @@ func TestAlwaysOnAndConditionalDisjoint(t *testing.T) {
 	}
 }
 
+// TestConditionalRegistersCatalogParity ensures every entry in
+// conditionalToolCatalog has a matching register function in
+// conditionalRegisters. A drifted catalog would log.Fatalf at boot — this
+// test catches it at `go test` time instead. Constructed with a zero-value
+// Server so we don't need real config to walk the map keys.
+func TestConditionalRegistersCatalogParity(t *testing.T) {
+	s := &Server{}
+	registers := s.conditionalRegisters()
+
+	for _, tool := range conditionalToolCatalog() {
+		fn, ok := registers[tool.Name]
+		if !ok {
+			t.Errorf("catalog tool %q is missing from conditionalRegisters()", tool.Name)
+			continue
+		}
+		if fn == nil {
+			t.Errorf("catalog tool %q has a nil register function", tool.Name)
+		}
+	}
+
+	// And the reverse — a register without a catalog entry would never fire.
+	catalogNames := map[string]bool{}
+	for _, tool := range conditionalToolCatalog() {
+		catalogNames[tool.Name] = true
+	}
+	for name := range registers {
+		if !catalogNames[name] {
+			t.Errorf("conditionalRegisters has entry %q with no catalog entry — it'll never be registered", name)
+		}
+	}
+}
+
 // TestCoreAlwaysOnToolsPresent — sanity check that the four core tools
 // (summary, host_status, hosts, host_capabilities) are in alwaysOnTools.
 // Removing any of these would be a real regression — those are the

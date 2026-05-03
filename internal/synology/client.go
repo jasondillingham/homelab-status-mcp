@@ -28,6 +28,25 @@ import (
 	"time"
 )
 
+// maxResponseBytes caps every response body we read. DSM responses are
+// small JSON; a 50 MB body would mean either a misconfigured target or a
+// compromised host trying to OOM the MCP. Surface as an explicit error so
+// the caller sees what happened.
+const maxResponseBytes = 50 << 20
+
+// readCapped is io.ReadAll with a hard byte limit. Reads one byte past the
+// cap so we can detect overflow versus an exact-fit response.
+func readCapped(r io.Reader) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > maxResponseBytes {
+		return nil, fmt.Errorf("response exceeded %d-byte cap", maxResponseBytes)
+	}
+	return buf, nil
+}
+
 // EnvCredentials reads SYNOLOGY_BASE_URL/USERNAME/PASSWORD from the
 // environment. Returns an error if any of the three is missing — callers
 // should pass that error straight through to the user so they know exactly
@@ -86,27 +105,32 @@ func NewClient(baseURL, username, password string) (*Client, error) {
 // (sid). Sessions on DSM expire after some time; callers that hit a
 // session-invalidated error should call login again. We don't auto-refresh
 // because all our reads are one-shot.
+//
+// Credentials go in a POST body (not URL query) so a transport error from
+// http.Client.Do — which Go reports as *url.Error containing the request
+// URL — can't leak the password into error logs / audit / MCP transcript.
 func (c *Client) login(ctx context.Context) (string, error) {
-	q := url.Values{}
-	q.Set("api", "SYNO.API.Auth")
-	q.Set("version", "3")
-	q.Set("method", "login")
-	q.Set("account", c.username)
-	q.Set("passwd", c.password)
-	q.Set("session", "homelab-mcp")
-	q.Set("format", "sid")
+	form := url.Values{}
+	form.Set("api", "SYNO.API.Auth")
+	form.Set("version", "3")
+	form.Set("method", "login")
+	form.Set("account", c.username)
+	form.Set("passwd", c.password)
+	form.Set("session", "homelab-mcp")
+	form.Set("format", "sid")
 
-	target := c.baseURL + "/webapi/auth.cgi?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	target := c.baseURL + "/webapi/auth.cgi"
+	req, err := http.NewRequestWithContext(ctx, "POST", target, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("synology login: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return "", err
 	}
@@ -135,18 +159,24 @@ func (c *Client) login(ctx context.Context) (string, error) {
 
 // logout invalidates the session. Best-effort — we ignore errors since the
 // session expires on its own and a stale session is harmless.
+//
+// SID goes in a POST body, not a URL query, for the same reason login does:
+// keep session credentials out of *url.Error strings, DSM access logs, and
+// any reverse-proxy access log between us and DSM.
 func (c *Client) logout(ctx context.Context, sid string) {
-	q := url.Values{}
-	q.Set("api", "SYNO.API.Auth")
-	q.Set("version", "1")
-	q.Set("method", "logout")
-	q.Set("session", "homelab-mcp")
-	q.Set("_sid", sid)
-	target := c.baseURL + "/webapi/auth.cgi?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	form := url.Values{}
+	form.Set("api", "SYNO.API.Auth")
+	form.Set("version", "1")
+	form.Set("method", "logout")
+	form.Set("session", "homelab-mcp")
+	form.Set("_sid", sid)
+
+	target := c.baseURL + "/webapi/auth.cgi"
+	req, err := http.NewRequestWithContext(ctx, "POST", target, strings.NewReader(form.Encode()))
 	if err != nil {
 		return
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, _ := c.http.Do(req)
 	if resp != nil {
 		resp.Body.Close()
@@ -175,23 +205,24 @@ func (c *Client) LoadVolumes(ctx context.Context) ([]Volume, error) {
 	}
 	defer c.logout(ctx, sid)
 
-	q := url.Values{}
-	q.Set("api", "SYNO.Storage.CGI.Storage")
-	q.Set("version", "1")
-	q.Set("method", "load_info")
-	q.Set("_sid", sid)
-	target := c.baseURL + "/webapi/entry.cgi?" + q.Encode()
+	form := url.Values{}
+	form.Set("api", "SYNO.Storage.CGI.Storage")
+	form.Set("version", "1")
+	form.Set("method", "load_info")
+	form.Set("_sid", sid)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	target := c.baseURL + "/webapi/entry.cgi"
+	req, err := http.NewRequestWithContext(ctx, "POST", target, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("synology storage call: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -287,23 +318,24 @@ func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization,
 	}
 	defer c.logout(ctx, sid)
 
-	q := url.Values{}
-	q.Set("api", "SYNO.Core.System.Utilization")
-	q.Set("version", "1")
-	q.Set("method", "get")
-	q.Set("_sid", sid)
-	target := c.baseURL + "/webapi/entry.cgi?" + q.Encode()
+	form := url.Values{}
+	form.Set("api", "SYNO.Core.System.Utilization")
+	form.Set("version", "1")
+	form.Set("method", "get")
+	form.Set("_sid", sid)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	target := c.baseURL + "/webapi/entry.cgi"
+	req, err := http.NewRequestWithContext(ctx, "POST", target, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("synology utilization call: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}
