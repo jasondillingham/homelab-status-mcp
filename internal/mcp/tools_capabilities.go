@@ -27,6 +27,7 @@ var alwaysOnTools = []string{
 	"ssl_certs",
 	"home_assistant_states",
 	"home_assistant_history",
+	"tailscale_devices",
 }
 
 func (s *Server) registerHostCapabilities() {
