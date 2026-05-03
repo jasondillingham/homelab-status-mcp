@@ -98,6 +98,9 @@ func (s *Server) registerTools() {
 	// Reads HOME_ASSISTANT_URL / HOME_ASSISTANT_TOKEN env vars.
 	s.registerHomeAssistantStates()
 	s.registerHomeAssistantHistory()
+	// tailscale_devices reads the Tailscale REST API for full tailnet
+	// visibility (devices the MCP host can't SSH to).
+	s.registerTailscaleDevices()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools
