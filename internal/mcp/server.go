@@ -94,6 +94,10 @@ func (s *Server) registerTools() {
 	s.registerCloudflarePagesDeployments()
 	// ssl_certs is also non-SSH — dials TLS endpoints directly.
 	s.registerSSLCerts()
+	// home_assistant_* read entity states / history from an HA instance.
+	// Reads HOME_ASSISTANT_URL / HOME_ASSISTANT_TOKEN env vars.
+	s.registerHomeAssistantStates()
+	s.registerHomeAssistantHistory()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools

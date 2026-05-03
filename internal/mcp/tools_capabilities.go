@@ -25,6 +25,8 @@ var alwaysOnTools = []string{
 	"cloudflare_dns_records",
 	"cloudflare_pages_deployments",
 	"ssl_certs",
+	"home_assistant_states",
+	"home_assistant_history",
 }
 
 func (s *Server) registerHostCapabilities() {
