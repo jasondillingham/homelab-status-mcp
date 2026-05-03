@@ -90,6 +90,8 @@ func (s *Server) registerTools() {
 	s.registerCloudflareZones()
 	s.registerCloudflarePages()
 	s.registerCloudflareTunnels()
+	s.registerCloudflareDNSRecords()
+	s.registerCloudflarePagesDeployments()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools
