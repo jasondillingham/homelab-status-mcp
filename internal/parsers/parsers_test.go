@@ -95,6 +95,69 @@ func TestDockerPS(t *testing.T) {
 	}
 }
 
+func TestIPAddresses(t *testing.T) {
+	ifaces := IPAddresses(fixture(t, "ip_a_typical.txt"))
+	if len(ifaces) != 3 {
+		t.Fatalf("got %d interfaces, want 3", len(ifaces))
+	}
+
+	// lo: loopback, no MAC populated, has 127.0.0.1/8 + ::1/128.
+	lo := ifaces[0]
+	if lo.Name != "lo" || lo.Index != 1 {
+		t.Errorf("lo: name=%q index=%d", lo.Name, lo.Index)
+	}
+	if lo.LinkType != "loopback" {
+		t.Errorf("lo.link_type = %q, want loopback", lo.LinkType)
+	}
+	if lo.MAC != "" {
+		t.Errorf("lo.mac = %q, expected empty for loopback", lo.MAC)
+	}
+	if len(lo.IPv4) != 1 || lo.IPv4[0] != "127.0.0.1/8" {
+		t.Errorf("lo.ipv4 = %v", lo.IPv4)
+	}
+	if len(lo.IPv6) != 1 || lo.IPv6[0] != "::1/128" {
+		t.Errorf("lo.ipv6 = %v", lo.IPv6)
+	}
+
+	// enp0s31f6: real ethernet, UP, has v4 + v6.
+	eth := ifaces[1]
+	if eth.Name != "enp0s31f6" {
+		t.Errorf("eth.name = %q", eth.Name)
+	}
+	if eth.State != "UP" {
+		t.Errorf("eth.state = %q, want UP", eth.State)
+	}
+	if eth.MTU != 1500 {
+		t.Errorf("eth.mtu = %d, want 1500", eth.MTU)
+	}
+	if eth.MAC != "aa:bb:cc:dd:ee:ff" {
+		t.Errorf("eth.mac = %q", eth.MAC)
+	}
+	if len(eth.IPv4) != 1 || eth.IPv4[0] != "192.168.1.50/24" {
+		t.Errorf("eth.ipv4 = %v", eth.IPv4)
+	}
+
+	// docker0: DOWN with NO-CARRIER, MAC present, single v4.
+	d := ifaces[2]
+	if d.Name != "docker0" {
+		t.Errorf("docker0 name=%q", d.Name)
+	}
+	if d.State != "DOWN" {
+		t.Errorf("docker0 state=%q, want DOWN", d.State)
+	}
+	if len(d.IPv4) != 1 || d.IPv4[0] != "172.17.0.1/16" {
+		t.Errorf("docker0.ipv4 = %v", d.IPv4)
+	}
+	if len(d.IPv6) != 0 {
+		t.Errorf("docker0.ipv6 = %v, want empty", d.IPv6)
+	}
+
+	// Empty input is well-behaved.
+	if got := IPAddresses(""); len(got) != 0 {
+		t.Errorf("IPAddresses(\"\") = %v, want empty", got)
+	}
+}
+
 func TestWGShow(t *testing.T) {
 	interfaces := WGShow(fixture(t, "wg_show_basic.txt"))
 	if len(interfaces) != 1 {
