@@ -58,6 +58,7 @@ func conditionalToolCatalog() []conditionalTool {
 		{"ports", "ss -tlnp"},
 		{"processes", "ps -eo"},
 		{"disk_health", "smartctl -H"},
+		{"wg_peers", "wg show"},
 	}
 }
 
@@ -83,6 +84,7 @@ func (s *Server) registerTools() {
 		"ports":            s.registerPorts,
 		"processes":        s.registerProcesses,
 		"disk_health":      s.registerDiskHealth,
+		"wg_peers":         s.registerWGPeers,
 	}
 	for _, t := range conditionalToolCatalog() {
 		if s.anyHostAllowsPrefix(t.Prefix) {

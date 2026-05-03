@@ -1,0 +1,2 @@
+{"ID":"d2bdddc6ca14","Names":"nginx-test","Image":"nginx:latest","Status":"Up 2 weeks","State":"running","Ports":"0.0.0.0:8888->80/tcp","CreatedAt":"2026-03-29 23:24:39 +0000 UTC"}
+{"ID":"86b038f3a966","Names":"paperless","Image":"ghcr.io/clusterzx/paperless-ai:latest","Status":"Up 2 weeks (healthy)","State":"running","Ports":"0.0.0.0:3005->3000/tcp","CreatedAt":"2026-03-22 11:36:38 +0000 UTC"}

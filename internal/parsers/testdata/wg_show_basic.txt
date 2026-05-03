@@ -1,0 +1,17 @@
+interface: wg0
+  public key: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789ABCDEF=
+  private key: (hidden)
+  listening port: 51820
+
+peer: PeerKeyOne12345678901234567890123456789012345=
+  endpoint: 192.0.2.10:51820
+  allowed ips: 10.0.0.2/32
+  latest handshake: 2 minutes, 14 seconds ago
+  transfer: 1.23 MiB received, 4.56 MiB sent
+  persistent keepalive: every 25 seconds
+
+peer: PeerKeyTwo23456789012345678901234567890123456=
+  endpoint: 198.51.100.42:51820
+  allowed ips: 10.0.0.3/32, 10.0.0.4/32
+  latest handshake: 8 minutes, 1 second ago
+  transfer: 567.89 KiB received, 1.01 MiB sent

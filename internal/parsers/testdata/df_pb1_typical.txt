@@ -1,0 +1,7 @@
+Filesystem                       1B-blocks         Used    Available Capacity Mounted on
+/dev/nvme0n1p2                 982240026624  75587993600 856681517056       9% /
+tmpfs                            8421519360            0   8421519360       0% /dev/shm
+devtmpfs                              4096            0         4096       0% /dev
+/dev/nvme0n1p1                  1124999168      6438912   1118560256       1% /boot/efi
+10.0.0.10:/volume1/share     21474836480000 8589934592000 12884901888000      40% /mnt/nas
+overlay                        982240026624  75587993600 856681517056       9% /var/lib/docker/overlay2/abc/merged
