@@ -75,6 +75,17 @@ hosts:
 
 The allowlist is the safety perimeter. Trim it to whatever subset of tools you actually use. Every entry is a prefix — `docker logs` matches `docker logs --tail 50 nginx` but **not** `docker logs --rm` (unless you'd added that explicitly).
 
+### Host-side prerequisites
+
+A few tools shell out to binaries that aren't always installed by default. If a tool returns `command not found`, install the corresponding package on the target host:
+
+| Tool | Needs |
+|---|---|
+| `disk_health` | `smartmontools` (`apt install smartmontools` on Debian/Ubuntu). May also need `sudo` permission on `smartctl` for non-root users. |
+| `docker_ps`, `docker_logs` | a running `docker` daemon on the host |
+| `systemctl_status`, `journalctl_tail` | `systemd` (already present on most modern Linux) |
+| `ports` | `ss` from `iproute2` (default on most distros) |
+
 ## Wire into Claude
 
 ```json
