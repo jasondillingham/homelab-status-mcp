@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jasondillingham/homelab-status-mcp/internal/parsers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -34,6 +35,57 @@ func (s *Server) registerIPAddresses() {
 				"host":            in.Host,
 				"interface_count": len(ifaces),
 				"interfaces":      ifaces,
+			})), nil, nil
+		},
+	)
+}
+
+func (s *Server) registerTailscalePeers() {
+	type Input struct {
+		Host string `json:"host" jsonschema:"Host alias from config (required)"`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name: "tailscale_peers",
+			Description: "List Tailscale peers visible to a host. Parses `tailscale status --json` into structured " +
+				"per-peer JSON: hostname, DNS name, OS, tailscale IPs, online status, last seen, transfer counts. " +
+				"Useful for answering 'is X reachable on the tailnet?' or 'who's online right now?'",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.Host == "" {
+				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "tailscale_peers", "tailscale status"); res != nil {
+				return res, nil, nil
+			}
+			out, err := s.runOnHost(ctx, in.Host, "tailscale_peers", "tailscale status --json")
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			status, err := parsers.TailscaleStatusJSON(out)
+			if err != nil {
+				return errResult(fmt.Sprintf("parse tailscale status: %v", err)), nil, nil
+			}
+			if status == nil {
+				return textResult(jsonResult(map[string]any{
+					"host":  in.Host,
+					"note":  "tailscale returned empty output — daemon may not be running",
+				})), nil, nil
+			}
+			peerCount := len(status.Peers)
+			onlineCount := 0
+			for _, p := range status.Peers {
+				if p.Online {
+					onlineCount++
+				}
+			}
+			return textResult(jsonResult(map[string]any{
+				"host":          in.Host,
+				"backend_state": status.BackendState,
+				"self":          status.Self,
+				"peer_count":    peerCount,
+				"online_count":  onlineCount,
+				"peers":         status.Peers,
 			})), nil, nil
 		},
 	)

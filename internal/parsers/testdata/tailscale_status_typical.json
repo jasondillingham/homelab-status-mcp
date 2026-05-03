@@ -1,0 +1,40 @@
+{
+  "Version": "1.78.1",
+  "BackendState": "Running",
+  "AuthURL": "",
+  "Self": {
+    "ID": "abc123",
+    "HostName": "thor",
+    "DNSName": "thor.tailnet-example.ts.net.",
+    "OS": "linux",
+    "UserID": 12345,
+    "TailscaleIPs": ["100.97.248.28", "fd7a:115c:a1e0::b734:f81c"],
+    "Online": true,
+    "LastSeen": "2026-05-03T13:00:00Z",
+    "InNetworkMap": true
+  },
+  "Peer": {
+    "peer1": {
+      "ID": "peer1",
+      "HostName": "laptop",
+      "DNSName": "laptop.tailnet-example.ts.net.",
+      "OS": "macOS",
+      "TailscaleIPs": ["100.97.248.30"],
+      "Online": true,
+      "LastSeen": "2026-05-03T13:00:00Z",
+      "RxBytes": 1024,
+      "TxBytes": 2048
+    },
+    "peer2": {
+      "ID": "peer2",
+      "HostName": "phone",
+      "DNSName": "phone.tailnet-example.ts.net.",
+      "OS": "iOS",
+      "TailscaleIPs": ["100.97.248.42"],
+      "Online": false,
+      "LastSeen": "2026-05-02T10:00:00Z",
+      "RxBytes": 512,
+      "TxBytes": 1024
+    }
+  }
+}

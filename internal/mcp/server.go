@@ -60,6 +60,7 @@ func conditionalToolCatalog() []conditionalTool {
 		{"disk_health", "smartctl -H"},
 		{"wg_peers", "wg show"},
 		{"ip_addresses", "ip a"},
+		{"tailscale_peers", "tailscale status"},
 	}
 }
 
@@ -87,6 +88,7 @@ func (s *Server) registerTools() {
 		"disk_health":      s.registerDiskHealth,
 		"wg_peers":         s.registerWGPeers,
 		"ip_addresses":     s.registerIPAddresses,
+		"tailscale_peers":  s.registerTailscalePeers,
 	}
 	for _, t := range conditionalToolCatalog() {
 		if s.anyHostAllowsPrefix(t.Prefix) {

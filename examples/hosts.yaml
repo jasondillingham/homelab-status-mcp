@@ -44,6 +44,9 @@ hosts:
       - journalctl -u
       - wg show
       - ip a
+      # Add `tailscale status` to the allowlist if you want the
+      # tailscale_peers tool. Requires the tailscale binary on the host.
+      # - tailscale status
       # `command -v` is optional; only needed if you want host_capabilities
       # to report which binaries are actually installed (probe_binaries=true).
       # Reconnaissance value is low — it only reports binary presence.

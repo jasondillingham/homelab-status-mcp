@@ -95,6 +95,67 @@ func TestDockerPS(t *testing.T) {
 	}
 }
 
+func TestTailscaleStatusJSON(t *testing.T) {
+	status, err := TailscaleStatusJSON(fixture(t, "tailscale_status_typical.json"))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if status == nil {
+		t.Fatal("status is nil on a non-empty input")
+	}
+	if status.BackendState != "Running" {
+		t.Errorf("BackendState = %q, want Running", status.BackendState)
+	}
+
+	// Self
+	if status.Self.HostName != "thor" {
+		t.Errorf("Self.HostName = %q, want thor", status.Self.HostName)
+	}
+	if got, want := len(status.Self.TailscaleIPs), 2; got != want {
+		t.Errorf("Self.TailscaleIPs len = %d, want %d", got, want)
+	}
+
+	// Peers — order is map-iteration so we look up by hostname
+	if len(status.Peers) != 2 {
+		t.Fatalf("got %d peers, want 2", len(status.Peers))
+	}
+	byHost := map[string]TailscalePeer{}
+	for _, p := range status.Peers {
+		byHost[p.HostName] = p
+	}
+	laptop, ok := byHost["laptop"]
+	if !ok {
+		t.Fatal("missing laptop peer")
+	}
+	if !laptop.Online {
+		t.Error("laptop should be online")
+	}
+	if laptop.OS != "macOS" {
+		t.Errorf("laptop.OS = %q, want macOS", laptop.OS)
+	}
+	if laptop.RxBytes != 1024 {
+		t.Errorf("laptop.RxBytes = %d, want 1024", laptop.RxBytes)
+	}
+
+	phone, ok := byHost["phone"]
+	if !ok {
+		t.Fatal("missing phone peer")
+	}
+	if phone.Online {
+		t.Error("phone should be offline")
+	}
+
+	// Empty input is well-behaved
+	if got, err := TailscaleStatusJSON(""); err != nil || got != nil {
+		t.Errorf("empty input: got=%+v err=%v, want (nil, nil)", got, err)
+	}
+
+	// Garbage input returns an error
+	if _, err := TailscaleStatusJSON("not json"); err == nil {
+		t.Error("expected error on garbage input")
+	}
+}
+
 func TestIPAddresses(t *testing.T) {
 	ifaces := IPAddresses(fixture(t, "ip_a_typical.txt"))
 	if len(ifaces) != 3 {
