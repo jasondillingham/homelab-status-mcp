@@ -142,16 +142,19 @@ func TestMountPoints(t *testing.T) {
 		t.Errorf("empty input: got %v", got)
 	}
 
-	// Empty parens — used to panic because the inequality was strict (<)
-	// and `line[parenStart+1:parenEnd]` had start > end. Now skipped.
+	// Empty parens are valid (filesystem reports no mount options) — the
+	// row should be kept with an empty Options slice, not dropped.
 	emptyParens := `/dev/sda1 on /mnt/x type ext4 ()
 /dev/sda2 on /mnt/y type ext4 (rw,relatime)`
 	out := MountPoints(emptyParens)
-	if len(out) != 1 {
-		t.Errorf("rows with empty parens should be skipped, valid kept: got %d, want 1", len(out))
+	if len(out) != 2 {
+		t.Errorf("both rows should parse: got %d, want 2", len(out))
 	}
-	if len(out) >= 1 && out[0].Target != "/mnt/y" {
-		t.Errorf("expected /mnt/y survivor, got %+v", out[0])
+	if len(out) >= 1 && len(out[0].Options) != 0 {
+		t.Errorf("empty parens row should have empty Options, got %v", out[0].Options)
+	}
+	if len(out) >= 2 && len(out[1].Options) != 2 {
+		t.Errorf("rw,relatime row should have 2 options, got %v", out[1].Options)
 	}
 }
 
