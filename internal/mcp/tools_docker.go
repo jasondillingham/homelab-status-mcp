@@ -22,6 +22,9 @@ func (s *Server) registerDockerPS() {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
 			}
+			if res := s.assertHostAllowsPrefix(in.Host, "docker_ps", "docker ps"); res != nil {
+				return res, nil, nil
+			}
 			cmd := `docker ps --format '{{json .}}'`
 			if in.All {
 				cmd = `docker ps -a --format '{{json .}}'`
@@ -54,6 +57,9 @@ func (s *Server) registerDockerLogs() {
 		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "docker_logs", "docker logs"); res != nil {
+				return res, nil, nil
 			}
 			if err := validateContainer(in.Container); err != nil {
 				return errResult(err.Error()), nil, nil

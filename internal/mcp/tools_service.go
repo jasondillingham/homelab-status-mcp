@@ -21,6 +21,9 @@ func (s *Server) registerSystemctlStatus() {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
 			}
+			if res := s.assertHostAllowsPrefix(in.Host, "systemctl_status", "systemctl status"); res != nil {
+				return res, nil, nil
+			}
 			if err := validateUnit(in.Unit); err != nil {
 				return errResult(err.Error()), nil, nil
 			}
@@ -50,6 +53,9 @@ func (s *Server) registerJournalctlTail() {
 		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "journalctl_tail", "journalctl -u"); res != nil {
+				return res, nil, nil
 			}
 			if err := validateUnit(in.Unit); err != nil {
 				return errResult(err.Error()), nil, nil

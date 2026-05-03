@@ -22,6 +22,9 @@ func (s *Server) registerPorts() {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
 			}
+			if res := s.assertHostAllowsPrefix(in.Host, "ports", "ss -tlnp"); res != nil {
+				return res, nil, nil
+			}
 			out, err := s.runOnHost(ctx, in.Host, "ports", "ss -tlnp")
 			if err != nil {
 				return errResult(err.Error()), nil, nil
@@ -50,6 +53,9 @@ func (s *Server) registerProcesses() {
 		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "processes", "ps -eo"); res != nil {
+				return res, nil, nil
 			}
 			by := strings.ToLower(in.By)
 			if by == "" {
@@ -101,6 +107,9 @@ func (s *Server) registerDiskHealth() {
 		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
 			if in.Host == "" {
 				return errResult("host is required"), nil, nil
+			}
+			if res := s.assertHostAllowsPrefix(in.Host, "disk_health", "smartctl -H"); res != nil {
+				return res, nil, nil
 			}
 			device := strings.TrimSpace(in.Device)
 			if device == "" {
