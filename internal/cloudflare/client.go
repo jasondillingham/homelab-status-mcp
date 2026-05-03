@@ -57,19 +57,24 @@ func NewClient(token string) *Client {
 	}
 }
 
-// Zone is one row from the /zones endpoint.
+// Zone is the flattened MCP-facing shape of one /zones entry. Plan is a
+// plain string here even though Cloudflare's wire format nests it as
+// {plan: {name: ...}} — the rawZone → Zone conversion in fetchZonePage
+// pulls the .Name out so callers see the simple field. Important: do NOT
+// json.Unmarshal Zone directly from a raw Cloudflare response — only
+// through rawZone — or Plan will be empty.
 type Zone struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Status            string   `json:"status"`
-	Type              string   `json:"type,omitempty"`
-	Plan              string   `json:"plan,omitempty"`
-	NameServers       []string `json:"name_servers,omitempty"`
-	OriginalNS        []string `json:"original_name_servers,omitempty"`
-	CreatedOn         string   `json:"created_on,omitempty"`
-	ModifiedOn        string   `json:"modified_on,omitempty"`
-	ActivatedOn       string   `json:"activated_on,omitempty"`
-	DevelopmentMode   int      `json:"development_mode_seconds_remaining,omitempty"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Status          string   `json:"status"`
+	Type            string   `json:"type,omitempty"`
+	Plan            string   `json:"plan,omitempty"`
+	NameServers     []string `json:"name_servers,omitempty"`
+	OriginalNS      []string `json:"original_name_servers,omitempty"`
+	CreatedOn       string   `json:"created_on,omitempty"`
+	ModifiedOn      string   `json:"modified_on,omitempty"`
+	ActivatedOn     string   `json:"activated_on,omitempty"`
+	DevelopmentMode int      `json:"development_mode_seconds_remaining,omitempty"`
 }
 
 // ListZones fetches all zones the API token has visibility into. Paginates
