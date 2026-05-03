@@ -64,7 +64,7 @@ The repo is currently **private** at `github.com/jasondillingham/homelab-status-
 
 ### Required
 
-- [ ] **Verify no internal IPs, hostnames, usernames, or paths leak.** The example `hosts.yaml` uses `192.168.1.50` and `youruser` — keep it that way. Grep the repo: `grep -ri "10\.66\|10\.0\.0\|jasondillingham\|cayce\|hopkinsville\|thor" .` and audit hits.
+- [ ] **Verify no internal IPs, hostnames, usernames, or paths leak.** The example `hosts.yaml` uses `192.168.1.50` and `youruser` — keep it that way. Grep the repo for any private IP ranges, internal hostnames, real usernames, and place names tied to your network, and audit the hits.
 - [ ] **Test on a fresh clone against a throwaway host.** `git clone` to /tmp, `make build`, point at a real (but expendable) box, exercise each tool. Make sure the README walkthrough works without tribal knowledge.
 - [ ] **Re-read README's security section.** It's the load-bearing pitch for this project. Make sure the framing is honest about what's protected and what isn't.
 - [ ] **Confirm the LICENSE is correct** (MIT, copyright 2026 Jason Dillingham).

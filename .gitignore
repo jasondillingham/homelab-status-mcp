@@ -7,3 +7,9 @@ bin/
 *.swp
 audit.log
 audit-*.log
+
+# Local config — drop a real hosts.yaml at the repo root for testing without committing it.
+# The canonical location is ~/.config/homelab-status-mcp/hosts.yaml; the example lives at examples/hosts.yaml.
+/hosts.yaml
+/hosts.local.yaml
+*.local.yaml

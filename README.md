@@ -1,5 +1,7 @@
 # homelab-status-mcp
 
+[![build](https://github.com/jasondillingham/homelab-status-mcp/actions/workflows/build.yml/badge.svg)](https://github.com/jasondillingham/homelab-status-mcp/actions/workflows/build.yml)
+
 Read-only observability over your home infrastructure, exposed as MCP tools an LLM can call.
 
 Ask Claude *"what's the state of my homelab?"* and get an honest answer pulled from real probes — uptime, load, memory, disk, running containers, listening ports, top processes, service status, journal tails, SMART health.
@@ -50,9 +52,9 @@ Copy `examples/hosts.yaml` to `~/.config/homelab-status-mcp/hosts.yaml` and edit
 audit_log_path: ~/.local/share/homelab-status-mcp/audit.log
 
 hosts:
-  thor:
-    address: 10.0.0.45
-    user: jason
+  example-host:
+    address: 192.168.1.50
+    user: youruser
     ssh_key: ~/.ssh/id_ed25519
     allowed_commands:
       - uptime
@@ -95,9 +97,9 @@ The allowlist is the safety perimeter. Trim it to whatever subset of tools you a
 
 → calls `journalctl_tail host=prod-web unit=nginx lines=100`
 
-> Why is thor's load so high? Show me the top 10 processes.
+> Why is gpu-rig's load so high? Show me the top 10 processes.
 
-→ calls `processes host=thor by=cpu top=10`
+→ calls `processes host=gpu-rig by=cpu top=10`
 
 > What's listening on port 80 on prod-web?
 
@@ -105,6 +107,7 @@ The allowlist is the safety perimeter. Trim it to whatever subset of tools you a
 
 ## What's *not* in v0.1
 
+- **No SSH host key verification.** The client uses `InsecureIgnoreHostKey()` — a TOFU (trust-on-first-use) gap. Acceptable on a contained homelab LAN where you control DNS and the routing path; **not** acceptable if your hosts are reachable over an untrusted network. `known_hosts`-based verification is on the v0.2 roadmap.
 - No API integrations yet (Synology, Cloudflare, Uptime Kuma, Home Assistant). Coming in v0.2.
 - No streaming `journalctl -f` or `docker logs -f`. The MCP transport buffers full responses. Streaming is v0.2 territory.
 - No mutation tools. Won't add them — see the guardrails above.
