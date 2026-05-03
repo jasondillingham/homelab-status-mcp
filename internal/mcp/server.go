@@ -92,6 +92,8 @@ func (s *Server) registerTools() {
 	s.registerCloudflareTunnels()
 	s.registerCloudflareDNSRecords()
 	s.registerCloudflarePagesDeployments()
+	// ssl_certs is also non-SSH — dials TLS endpoints directly.
+	s.registerSSLCerts()
 
 	// Conditional tools: register only when at least one configured host has
 	// the underlying command in its allowlist. Skipping unsupported tools
