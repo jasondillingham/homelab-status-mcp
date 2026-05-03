@@ -246,6 +246,171 @@ func (c *Client) LoadVolumes(ctx context.Context) ([]Volume, error) {
 	return out, nil
 }
 
+// SystemUtilization is the snapshot from SYNO.Core.System.Utilization.
+// All values are point-in-time samples — call again to track trends.
+type SystemUtilization struct {
+	CPUUserPercent   float64 `json:"cpu_user_percent"`
+	CPUSystemPercent float64 `json:"cpu_system_percent"`
+	CPUIOWaitPercent float64 `json:"cpu_iowait_percent"`
+	CPUOtherPercent  float64 `json:"cpu_other_percent"`
+	CPUTotalPercent  float64 `json:"cpu_total_percent"`
+
+	MemoryTotalGB float64 `json:"memory_total_gb"`
+	MemoryUsedGB  float64 `json:"memory_used_gb"`
+	MemoryFreeGB  float64 `json:"memory_free_gb"`
+	MemoryCachedGB float64 `json:"memory_cached_gb"`
+	MemoryUsedPercent float64 `json:"memory_used_percent"`
+
+	// Network rates in bytes per second across the active interface.
+	NetRxBytesPerSec int64 `json:"net_rx_bytes_per_sec"`
+	NetTxBytesPerSec int64 `json:"net_tx_bytes_per_sec"`
+
+	// Disk I/O rates in bytes per second.
+	DiskReadBytesPerSec  int64 `json:"disk_read_bytes_per_sec"`
+	DiskWriteBytesPerSec int64 `json:"disk_write_bytes_per_sec"`
+}
+
+// LoadSystemUtilization fetches the current CPU/memory/network/disk usage
+// snapshot from DSM's SYNO.Core.System.Utilization API. One call returns
+// the current sample; call again later to see trends.
+func (c *Client) LoadSystemUtilization(ctx context.Context) (*SystemUtilization, error) {
+	sid, err := c.login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer c.logout(ctx, sid)
+
+	q := url.Values{}
+	q.Set("api", "SYNO.Core.System.Utilization")
+	q.Set("version", "1")
+	q.Set("method", "get")
+	q.Set("_sid", sid)
+	target := c.baseURL + "/webapi/entry.cgi?" + q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("synology utilization call: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("synology utilization returned HTTP %d: %s", resp.StatusCode, string(body))
+	}
+
+	var parsed struct {
+		Data    rawUtilization `json:"data"`
+		Success bool           `json:"success"`
+		Error   struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("parse utilization response: %w (body: %s)", err, string(body))
+	}
+	if !parsed.Success {
+		return nil, fmt.Errorf("synology utilization call failed (DSM error code %d)", parsed.Error.Code)
+	}
+
+	d := parsed.Data
+	memTotalKB := d.Memory.MemTotal
+	memFreeKB := d.Memory.RealUsage // DSM's "real_usage" is used%, not bytes — handled below
+	_ = memFreeKB
+
+	// DSM's memory shape varies by version. The reliable fields are
+	// memory_size (total in MB on DSM 7) or mem_total (KB on older). Be
+	// defensive and prefer whichever has a non-zero value.
+	const kib = 1024.0
+	const mib = 1024 * kib
+	const gib = 1024 * mib
+	memTotalBytes := float64(memTotalKB) * kib
+	if d.Memory.MemorySize > 0 {
+		memTotalBytes = float64(d.Memory.MemorySize) * mib
+	}
+	memUsedPct := d.Memory.RealUsage // 0-100
+
+	cpuTotal := d.CPU.UserLoad + d.CPU.SystemLoad + d.CPU.IOWaitLoad + d.CPU.OtherLoad
+
+	return &SystemUtilization{
+		CPUUserPercent:    float64(d.CPU.UserLoad),
+		CPUSystemPercent:  float64(d.CPU.SystemLoad),
+		CPUIOWaitPercent:  float64(d.CPU.IOWaitLoad),
+		CPUOtherPercent:   float64(d.CPU.OtherLoad),
+		CPUTotalPercent:   float64(cpuTotal),
+		MemoryTotalGB:     memTotalBytes / gib,
+		MemoryUsedPercent: float64(memUsedPct),
+		MemoryUsedGB:      memTotalBytes * float64(memUsedPct) / 100 / gib,
+		MemoryFreeGB:      memTotalBytes * float64(100-memUsedPct) / 100 / gib,
+		MemoryCachedGB:    float64(d.Memory.Cached) * kib / gib,
+		NetRxBytesPerSec:  pickNetRate(d.Network, "rx"),
+		NetTxBytesPerSec:  pickNetRate(d.Network, "tx"),
+		DiskReadBytesPerSec:  d.Disk.Total.ReadByte,
+		DiskWriteBytesPerSec: d.Disk.Total.WriteByte,
+	}, nil
+}
+
+// pickNetRate sums rx or tx across all reported interfaces. DSM reports a
+// per-interface array plus a "total" — we just take the total when present
+// and fall back to summing the per-interface entries.
+func pickNetRate(nets []rawNetEntry, dir string) int64 {
+	for _, n := range nets {
+		if n.Device == "total" {
+			if dir == "rx" {
+				return n.Rx
+			}
+			return n.Tx
+		}
+	}
+	var sum int64
+	for _, n := range nets {
+		if n.Device == "total" {
+			continue
+		}
+		if dir == "rx" {
+			sum += n.Rx
+		} else {
+			sum += n.Tx
+		}
+	}
+	return sum
+}
+
+type rawUtilization struct {
+	CPU struct {
+		UserLoad     int `json:"user_load"`
+		SystemLoad   int `json:"system_load"`
+		IOWaitLoad   int `json:"iowait_load"`
+		OtherLoad    int `json:"other_load"`
+	} `json:"cpu"`
+	Memory struct {
+		MemTotal   int64 `json:"mem_total"`     // KB on older DSM
+		MemorySize int64 `json:"memory_size"`   // MB on DSM 7
+		RealUsage  int   `json:"real_usage"`    // 0-100 percent
+		Cached     int64 `json:"cached"`        // KB
+	} `json:"memory"`
+	Network []rawNetEntry `json:"network"`
+	Disk    struct {
+		Total rawDiskEntry `json:"total"`
+	} `json:"disk"`
+}
+
+type rawNetEntry struct {
+	Device string `json:"device"`
+	Rx     int64  `json:"rx"`
+	Tx     int64  `json:"tx"`
+}
+
+type rawDiskEntry struct {
+	ReadByte  int64 `json:"read_byte"`
+	WriteByte int64 `json:"write_byte"`
+}
+
 // rawVolume mirrors DSM's wire format. Sizes are returned as strings of
 // bytes (DSM API quirk — int64 in JSON would be more obvious but the API
 // historically used strings to dodge JS precision issues).
