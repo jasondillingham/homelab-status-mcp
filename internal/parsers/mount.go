@@ -37,7 +37,11 @@ func MountPoints(out string) []MountPoint {
 		typeIdx := strings.Index(line, " type ")
 		parenStart := strings.Index(line, "(")
 		parenEnd := strings.LastIndex(line, ")")
-		if onIdx < 0 || typeIdx < 0 || parenStart < 0 || parenEnd < parenStart {
+		// Note `<= parenStart` not `< parenStart`: if start == end the
+		// parens are empty (e.g. "...(...)") and the slice expression
+		// `line[parenStart+1:parenEnd]` would have start > end and
+		// panic. Skip those rows; we couldn't extract options anyway.
+		if onIdx < 0 || typeIdx < 0 || parenStart < 0 || parenEnd <= parenStart {
 			continue
 		}
 		source := strings.TrimSpace(line[:onIdx])

@@ -141,6 +141,18 @@ func TestMountPoints(t *testing.T) {
 	if got := MountPoints(""); len(got) != 0 {
 		t.Errorf("empty input: got %v", got)
 	}
+
+	// Empty parens — used to panic because the inequality was strict (<)
+	// and `line[parenStart+1:parenEnd]` had start > end. Now skipped.
+	emptyParens := `/dev/sda1 on /mnt/x type ext4 ()
+/dev/sda2 on /mnt/y type ext4 (rw,relatime)`
+	out := MountPoints(emptyParens)
+	if len(out) != 1 {
+		t.Errorf("rows with empty parens should be skipped, valid kept: got %d, want 1", len(out))
+	}
+	if len(out) >= 1 && out[0].Target != "/mnt/y" {
+		t.Errorf("expected /mnt/y survivor, got %+v", out[0])
+	}
 }
 
 func TestFailedUnits(t *testing.T) {
