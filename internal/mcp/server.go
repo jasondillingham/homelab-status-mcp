@@ -46,6 +46,32 @@ type conditionalTool struct {
 	Prefix string
 }
 
+// AlwaysOnToolNames returns the always-on tool names. Exported so cmd/
+// can print the catalog without reaching into private state.
+func AlwaysOnToolNames() []string {
+	out := make([]string, len(alwaysOnTools))
+	copy(out, alwaysOnTools)
+	return out
+}
+
+// ConditionalTool is the public shape of one conditional-tool entry, mirror
+// of the package-private conditionalTool type. Used by cmd/ for --list-tools.
+type ConditionalTool struct {
+	Name   string
+	Prefix string
+}
+
+// ConditionalToolList returns the conditional tool catalog. Exported so
+// cmd/ can print it without reaching into private state.
+func ConditionalToolList() []ConditionalTool {
+	cat := conditionalToolCatalog()
+	out := make([]ConditionalTool, len(cat))
+	for i, t := range cat {
+		out[i] = ConditionalTool{Name: t.Name, Prefix: t.Prefix}
+	}
+	return out
+}
+
 // conditionalToolCatalog is the source of truth for which optional tools
 // exist and what command prefix each requires. Both registerTools (boot-time
 // gating) and host_capabilities (introspection) read from it.

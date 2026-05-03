@@ -27,7 +27,7 @@ jobs:
             GOARCH=${target#*/}
             output="dist/${BINARY}-${GOOS}-${GOARCH}"
             echo "Building ${output}"
-            GOOS=$GOOS GOARCH=$GOARCH CGO_ENABLED=0 go build -ldflags="-s -w" -o "$output" "./cmd/${BINARY}/"
+            GOOS=$GOOS GOARCH=$GOARCH CGO_ENABLED=0 go build -ldflags="-s -w -X main.Version=${GITHUB_REF_NAME}" -o "$output" "./cmd/${BINARY}/"
           done
           ls -la dist/
 
