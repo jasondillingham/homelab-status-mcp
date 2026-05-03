@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/jasondillingham/homelab-status-mcp/internal/parsers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,6 +24,11 @@ type hostSummary struct {
 	MemUsedPct  float64 `json:"mem_used_pct,omitempty"`
 	RootFreeGB  float64 `json:"root_free_gb,omitempty"`
 	RootUsedPct float64 `json:"root_used_pct,omitempty"`
+	// ProbeMs is the wall-clock time (ms) the four probes for this host
+	// took. Useful for spotting slow links or overloaded hosts at a glance
+	// — if one host is at 1500ms while others are at 150ms, that one is
+	// flaky or under load.
+	ProbeMs int64 `json:"probe_ms"`
 }
 
 func (s *Server) registerSummary() {
@@ -64,6 +70,10 @@ func (s *Server) registerSummary() {
 
 func (s *Server) singleHostSummary(ctx context.Context, host string) hostSummary {
 	summ := hostSummary{Host: host, OK: true}
+	start := time.Now()
+	defer func() {
+		summ.ProbeMs = time.Since(start).Milliseconds()
+	}()
 
 	uptimeOut, err := s.runOnHost(ctx, host, "summary", "uptime")
 	if err != nil {
