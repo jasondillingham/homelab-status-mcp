@@ -110,7 +110,7 @@ func (s *Server) registerHostStatus() {
 	mcp.AddTool(s.mcpServer,
 		&mcp.Tool{
 			Name:        "host_status",
-			Description: "Detailed status for one host: uptime, load, memory, all disk mounts, kernel version.",
+			Description: "Detailed status for one host: uptime, load, memory, all disk mounts. Per-probe failures (e.g. df not installed) are recorded under the `_errors` map rather than silently dropping fields, so the caller can tell 'data missing' from 'probe failed'.",
 		},
 		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
 			if in.Host == "" {
@@ -121,21 +121,36 @@ func (s *Server) registerHostStatus() {
 			}
 
 			detail := map[string]any{"host": in.Host}
+			probeErrors := map[string]string{}
 
 			if out, err := s.runOnHost(ctx, in.Host, "host_status", "uptime -p"); err == nil {
 				detail["uptime_pretty"] = parsers.UptimePretty(out)
+			} else {
+				probeErrors["uptime_pretty"] = err.Error()
 			}
 			if out, err := s.runOnHost(ctx, in.Host, "host_status", "uptime"); err == nil {
 				if a, b, c, ok := parsers.LoadAvg(out); ok {
 					detail["load"] = map[string]float64{"1m": a, "5m": b, "15m": c}
+				} else {
+					probeErrors["load"] = "uptime succeeded but load average not parseable"
 				}
+			} else {
+				probeErrors["load"] = err.Error()
 			}
 			if out, err := s.runOnHost(ctx, in.Host, "host_status", "free -b"); err == nil {
 				total, used, free := parsers.FreeBytes(out)
 				detail["memory_bytes"] = map[string]int64{"total": total, "used": used, "free": free}
+			} else {
+				probeErrors["memory_bytes"] = err.Error()
 			}
 			if out, err := s.runOnHost(ctx, in.Host, "host_status", "df -PB1"); err == nil {
 				detail["disks"] = parsers.DiskUsage(out)
+			} else {
+				probeErrors["disks"] = err.Error()
+			}
+
+			if len(probeErrors) > 0 {
+				detail["_errors"] = probeErrors
 			}
 
 			return textResult(jsonResult(detail)), nil, nil
