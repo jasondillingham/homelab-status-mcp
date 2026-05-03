@@ -55,6 +55,100 @@ func (s *Server) registerCloudflarePages() {
 	)
 }
 
+func (s *Server) registerCloudflareDNSRecords() {
+	type Input struct {
+		ZoneID     string `json:"zone_id,omitempty" jsonschema:"Zone ID. Either this or zone_name is required."`
+		ZoneName   string `json:"zone_name,omitempty" jsonschema:"Zone name (e.g. styxvanguard.com). If set, the tool resolves it to an ID via /zones?name= and uses that. Saves the caller from looking up the ID by hand."`
+		RecordType string `json:"type,omitempty" jsonschema:"Filter by record type — A, AAAA, CNAME, TXT, MX, NS, SRV, etc. Omit for all types."`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name: "cloudflare_dns_records",
+			Description: "List DNS records for a Cloudflare zone. Returns each record's type, name, content, " +
+				"TTL, and whether it's proxied through Cloudflare. Pass zone_id or zone_name (the tool resolves " +
+				"name → id automatically). Optionally filter by record type.",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.ZoneID == "" && in.ZoneName == "" {
+				return errResult("either zone_id or zone_name is required"), nil, nil
+			}
+			token, err := cloudflare.EnvCredentials()
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			client := cloudflare.NewClient(token)
+			zoneID := in.ZoneID
+			if zoneID == "" {
+				zoneID, err = client.ResolveZoneID(ctx, in.ZoneName)
+				if err != nil {
+					return errResult(err.Error()), nil, nil
+				}
+			}
+			records, err := client.ListDNSRecords(ctx, zoneID, in.RecordType)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			return textResult(jsonResult(map[string]any{
+				"zone_id":      zoneID,
+				"zone_name":    in.ZoneName,
+				"type_filter":  in.RecordType,
+				"record_count": len(records),
+				"records":      records,
+			})), nil, nil
+		},
+	)
+}
+
+func (s *Server) registerCloudflarePagesDeployments() {
+	type Input struct {
+		ProjectName string `json:"project_name" jsonschema:"Pages project name (required)"`
+		AccountID   string `json:"account_id,omitempty" jsonschema:"Override CLOUDFLARE_ACCOUNT_ID. Leave empty to auto-resolve."`
+		Limit       int    `json:"limit,omitempty" jsonschema:"How many recent deployments to fetch. Default 10, max 50."`
+	}
+	mcp.AddTool(s.mcpServer,
+		&mcp.Tool{
+			Name: "cloudflare_pages_deployments",
+			Description: "List recent deployments for a Cloudflare Pages project. Returns each deployment's id, " +
+				"environment, build status, and timestamps. Useful for answering 'did the latest deploy succeed?' " +
+				"or 'when was the last production push?'",
+		},
+		func(ctx context.Context, req *mcp.CallToolRequest, in Input) (*mcp.CallToolResult, any, error) {
+			if in.ProjectName == "" {
+				return errResult("project_name is required"), nil, nil
+			}
+			limit := in.Limit
+			if limit == 0 {
+				limit = 10
+			}
+			if limit > 50 {
+				return errResult("limit must be 50 or less"), nil, nil
+			}
+			token, err := cloudflare.EnvCredentials()
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			client := cloudflare.NewClient(token)
+			accountID := in.AccountID
+			if accountID == "" {
+				accountID, err = resolveCloudflareAccountID(ctx, client)
+				if err != nil {
+					return errResult(err.Error()), nil, nil
+				}
+			}
+			deployments, err := client.ListPagesDeployments(ctx, accountID, in.ProjectName, limit)
+			if err != nil {
+				return errResult(err.Error()), nil, nil
+			}
+			return textResult(jsonResult(map[string]any{
+				"account_id":       accountID,
+				"project_name":     in.ProjectName,
+				"deployment_count": len(deployments),
+				"deployments":      deployments,
+			})), nil, nil
+		},
+	)
+}
+
 func (s *Server) registerCloudflareTunnels() {
 	type Input struct {
 		AccountID string `json:"account_id,omitempty" jsonschema:"Override CLOUDFLARE_ACCOUNT_ID env var. Leave empty to use the env var or auto-resolve."`

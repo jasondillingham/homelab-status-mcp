@@ -321,6 +321,171 @@ func (c *Client) ListTunnels(ctx context.Context, accountID string) ([]Tunnel, e
 	return out, nil
 }
 
+// DNSRecord is one row from /zones/{zone_id}/dns_records.
+type DNSRecord struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Name       string `json:"name"`
+	Content    string `json:"content"`
+	TTL        int    `json:"ttl"`
+	Proxied    bool   `json:"proxied"`
+	Locked     bool   `json:"locked,omitempty"`
+	ModifiedOn string `json:"modified_on,omitempty"`
+}
+
+// ListDNSRecords fetches DNS records for a zone. Optionally filter by record
+// type (e.g. "A", "CNAME"). Paginates through results.
+func (c *Client) ListDNSRecords(ctx context.Context, zoneID, recordType string) ([]DNSRecord, error) {
+	if zoneID == "" {
+		return nil, fmt.Errorf("zone_id is required")
+	}
+	var out []DNSRecord
+	page := 1
+	for {
+		records, totalPages, err := c.fetchDNSPage(ctx, zoneID, recordType, page)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, records...)
+		if page >= totalPages {
+			break
+		}
+		page++
+	}
+	return out, nil
+}
+
+func (c *Client) fetchDNSPage(ctx context.Context, zoneID, recordType string, page int) ([]DNSRecord, int, error) {
+	q := url.Values{}
+	q.Set("page", fmt.Sprintf("%d", page))
+	q.Set("per_page", "100")
+	if recordType != "" {
+		q.Set("type", recordType)
+	}
+	target := fmt.Sprintf("%s/zones/%s/dns_records?%s", apiBase, url.PathEscape(zoneID), q.Encode())
+	body, err := c.get(ctx, target)
+	if err != nil {
+		return nil, 0, err
+	}
+	var parsed struct {
+		Success bool        `json:"success"`
+		Errors  []apiError  `json:"errors"`
+		Result  []DNSRecord `json:"result"`
+		ResultInfo struct {
+			TotalPages int `json:"total_pages"`
+		} `json:"result_info"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, 0, fmt.Errorf("parse dns_records response: %w (body: %s)", err, string(body))
+	}
+	if !parsed.Success {
+		return nil, 0, fmt.Errorf("cloudflare dns_records API: %s", apiErrorString(parsed.Errors))
+	}
+	totalPages := parsed.ResultInfo.TotalPages
+	if totalPages == 0 {
+		totalPages = 1
+	}
+	return parsed.Result, totalPages, nil
+}
+
+// ResolveZoneID looks up a zone by name and returns its ID. Convenience for
+// callers who know "styxvanguard.com" but don't want to look up the zone ID.
+// Returns the first match if multiple zones share the name (rare).
+func (c *Client) ResolveZoneID(ctx context.Context, zoneName string) (string, error) {
+	if zoneName == "" {
+		return "", fmt.Errorf("zone_name is required")
+	}
+	q := url.Values{}
+	q.Set("name", zoneName)
+	target := apiBase + "/zones?" + q.Encode()
+	body, err := c.get(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	var parsed struct {
+		Success bool       `json:"success"`
+		Errors  []apiError `json:"errors"`
+		Result  []rawZone  `json:"result"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", fmt.Errorf("parse zones response: %w", err)
+	}
+	if !parsed.Success {
+		return "", fmt.Errorf("cloudflare zones lookup: %s", apiErrorString(parsed.Errors))
+	}
+	if len(parsed.Result) == 0 {
+		return "", fmt.Errorf("no zone matches name %q (the token may not have visibility into it)", zoneName)
+	}
+	return parsed.Result[0].ID, nil
+}
+
+// PagesDeploymentSummary is one entry from a project's deployments list.
+// Less detail than the inline LatestDeployment on a PagesProject — this is
+// a list view, intentionally compact.
+type PagesDeploymentSummary struct {
+	ID           string `json:"id"`
+	URL          string `json:"url,omitempty"`
+	Environment  string `json:"environment,omitempty"`
+	CreatedOn    string `json:"created_on,omitempty"`
+	LatestStage  string `json:"latest_stage,omitempty"`
+	LatestStatus string `json:"latest_status,omitempty"`
+}
+
+// ListPagesDeployments fetches recent deployments for a Pages project.
+// `limit` caps the list (default 10). Useful for "did the latest deploys
+// fail?" without pulling the full deployment history.
+func (c *Client) ListPagesDeployments(ctx context.Context, accountID, projectName string, limit int) ([]PagesDeploymentSummary, error) {
+	if accountID == "" {
+		return nil, fmt.Errorf("account_id is required")
+	}
+	if projectName == "" {
+		return nil, fmt.Errorf("project_name is required")
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	q := url.Values{}
+	q.Set("per_page", fmt.Sprintf("%d", limit))
+	target := fmt.Sprintf("%s/accounts/%s/pages/projects/%s/deployments?%s",
+		apiBase, url.PathEscape(accountID), url.PathEscape(projectName), q.Encode())
+	body, err := c.get(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Success bool       `json:"success"`
+		Errors  []apiError `json:"errors"`
+		Result  []struct {
+			ID          string `json:"id"`
+			URL         string `json:"url"`
+			Environment string `json:"environment"`
+			CreatedOn   string `json:"created_on"`
+			LatestStage struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"latest_stage"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("parse deployments response: %w (body: %s)", err, string(body))
+	}
+	if !parsed.Success {
+		return nil, fmt.Errorf("cloudflare deployments API: %s", apiErrorString(parsed.Errors))
+	}
+	out := make([]PagesDeploymentSummary, 0, len(parsed.Result))
+	for _, d := range parsed.Result {
+		out = append(out, PagesDeploymentSummary{
+			ID:           d.ID,
+			URL:          d.URL,
+			Environment:  d.Environment,
+			CreatedOn:    d.CreatedOn,
+			LatestStage:  d.LatestStage.Name,
+			LatestStatus: d.LatestStage.Status,
+		})
+	}
+	return out, nil
+}
+
 type rawPagesProject struct {
 	Name      string   `json:"name"`
 	ID        string   `json:"id"`
